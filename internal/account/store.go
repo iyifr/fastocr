@@ -94,7 +94,7 @@ func OpenStore(path string) (*Store, error) {
 	// One connection serializes writes and removes SQLITE_BUSY; the data plane
 	// reads keys from an in-memory cache, so this is not on the hot path.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + requestLogSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate sqlite: %w", err)
 	}
@@ -307,12 +307,14 @@ func (s *Store) AddUsage(ctx context.Context, counts map[string]int64, at time.T
 	return tx.Commit()
 }
 
-// PurgeExpired removes stale codes and sessions.
+// PurgeExpired removes stale codes, sessions and old request logs.
 func (s *Store) PurgeExpired(ctx context.Context) error {
 	now := s.now().Unix()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM login_codes WHERE expires_at <= ?`, now); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now)
-	return err
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now); err != nil {
+		return err
+	}
+	return s.purgeRequestLogs(ctx)
 }

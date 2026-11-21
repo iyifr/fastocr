@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { ApiError, api, type ApiKey, type User } from '../api'
+import { RequestLogTable } from '../components/RequestLog'
 
 export const Route = createFileRoute('/dashboard')({
   loader: async () => {
@@ -104,6 +105,8 @@ function Dashboard() {
           </tbody>
         </table>
       )}
+
+      <RequestLogTable keys={keys} onActivity={() => router.invalidate()} />
     </section>
   )
 }

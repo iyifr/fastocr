@@ -61,6 +61,7 @@ type Service struct {
 	cache   map[string]cachedKey
 
 	usage chan string
+	logs  chan RequestLog
 	now   func() time.Time
 }
 
@@ -89,17 +90,33 @@ func NewService(store *Store, mailer Mailer, cfg Config, next fasthttp.RequestHa
 		keyLimiter:    NewLimiter(cfg.KeyRatePerSec, cfg.KeyBurst),
 		cache:         map[string]cachedKey{},
 		usage:         make(chan string, 8192),
+		logs:          make(chan RequestLog, 8192),
 		now:           time.Now,
 	}
 }
 
-// Run flushes usage counters and purges expired rows until ctx is done.
+// Run flushes usage counters and request logs, and purges expired rows,
+// until ctx is done.
 func (s *Service) Run(ctx context.Context) {
 	flush := time.NewTicker(5 * time.Second)
+	logTick := time.NewTicker(time.Second)
 	purge := time.NewTicker(time.Hour)
 	defer flush.Stop()
+	defer logTick.Stop()
 	defer purge.Stop()
 	counts := map[string]int64{}
+	var pending []RequestLog
+	writeLogs := func() {
+		if len(pending) == 0 {
+			return
+		}
+		wctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := s.store.InsertRequestLogs(wctx, pending); err != nil {
+			log.Printf("[auth] request log flush failed (%d dropped): %v", len(pending), err)
+		}
+		pending = pending[:0]
+	}
 	write := func() {
 		if len(counts) == 0 {
 			return
@@ -116,6 +133,13 @@ func (s *Service) Run(ctx context.Context) {
 		select {
 		case id := <-s.usage:
 			counts[id]++
+		case l := <-s.logs:
+			pending = append(pending, l)
+			if len(pending) >= requestLogBatchMax {
+				writeLogs()
+			}
+		case <-logTick.C:
+			writeLogs()
 		case <-flush.C:
 			write()
 		case <-purge.C:
@@ -123,6 +147,15 @@ func (s *Service) Run(ctx context.Context) {
 				log.Printf("[auth] purge failed: %v", err)
 			}
 		case <-ctx.Done():
+			for drained := false; !drained; {
+				select {
+				case l := <-s.logs:
+					pending = append(pending, l)
+				default:
+					drained = true
+				}
+			}
+			writeLogs()
 			write()
 			return
 		}
@@ -162,6 +195,8 @@ func (s *Service) routeV1(ctx *fasthttp.RequestCtx, c context.Context, path stri
 		s.listKeys(ctx, c)
 	case path == "/v1/keys" && method == "POST":
 		s.createKey(ctx, c)
+	case path == "/v1/requests" && method == "GET":
+		s.listRequests(ctx, c)
 	case strings.HasPrefix(path, "/v1/keys/") && method == "DELETE":
 		s.revokeKey(ctx, c, strings.TrimPrefix(path, "/v1/keys/"))
 	default:
@@ -366,6 +401,21 @@ func (s *Service) gateOCR(ctx *fasthttp.RequestCtx, c context.Context) {
 		writeError(ctx, 401, "invalid_api_key", "the API key is invalid or revoked")
 		return
 	}
+	reqID, err := randomHex(8)
+	if err != nil {
+		internalError(ctx, "request id", err)
+		return
+	}
+	reqID = "req_" + reqID
+	started := s.now()
+	defer func() {
+		ctx.Response.Header.Set("X-Request-Id", reqID)
+		l := captureRequest(ctx, reqID, rec.UserID, keyID, started, s.now().Sub(started))
+		select {
+		case s.logs <- l:
+		default: // never block a request on logging
+		}
+	}()
 	if !s.allow(ctx, s.keyLimiter, keyID) {
 		return
 	}
@@ -376,6 +426,45 @@ func (s *Service) gateOCR(ctx *fasthttp.RequestCtx, c context.Context) {
 	default: // never block a request on metering
 	}
 	s.next(ctx)
+}
+
+// --- request log (dashboard, session auth) ---
+
+func (s *Service) listRequests(ctx *fasthttp.RequestCtx, c context.Context) {
+	u, ok := s.requireSession(ctx, c)
+	if !ok {
+		return
+	}
+	args := ctx.QueryArgs()
+	q := RequestQuery{KeyID: string(args.Peek("key")), Limit: 50}
+	for name, dst := range map[string]*int64{"after": &q.After, "before": &q.Before} {
+		if v := args.Peek(name); len(v) > 0 {
+			n, err := strconv.ParseInt(string(v), 10, 64)
+			if err != nil || n < 0 {
+				writeError(ctx, 400, "invalid_query", name+" must be a non-negative integer")
+				return
+			}
+			*dst = n
+		}
+	}
+	if v := args.Peek("limit"); len(v) > 0 {
+		n, err := strconv.Atoi(string(v))
+		if err != nil || n < 1 || n > requestLogPageMax {
+			writeError(ctx, 400, "invalid_query", fmt.Sprintf("limit must be 1-%d", requestLogPageMax))
+			return
+		}
+		q.Limit = n
+	}
+	if q.KeyID != "" && (len(q.KeyID) != 16 || !isHex(q.KeyID)) {
+		writeError(ctx, 400, "invalid_query", "key must be a 16-character key id")
+		return
+	}
+	logs, err := s.store.ListRequests(c, u.ID, q)
+	if err != nil {
+		internalError(ctx, "list requests", err)
+		return
+	}
+	writeJSON(ctx, 200, map[string]any{"requests": logs})
 }
 
 func (s *Service) lookupKey(ctx context.Context, keyID string) (keyRecord, bool, error) {

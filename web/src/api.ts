@@ -39,3 +39,24 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   return data as T
 }
+
+export type RequestLog = {
+  seq: number
+  id: string
+  key_id: string
+  key_name: string
+  at: number // unix ms
+  method: string
+  path: string
+  status: number
+  duration_ms: number
+  req_bytes: number
+  resp_bytes: number
+  content_type: string
+  file_name: string
+  ip: string
+  user_agent: string
+  error: string
+  lines: number | null
+  pages: number | null
+}
