@@ -39,6 +39,7 @@ type Handler struct {
 	doc          ocr.Processor // /document/ocr only
 	render       func(context.Context, []byte, string) ([][]byte, error)
 	renderStream func(context.Context, []byte, string) (<-chan convert.PageImage, <-chan error)
+	cache        *resultCache // general OCR results by user + image hash
 }
 
 // New creates a Handler. If doc is nil, document routes reuse the SIM processor
@@ -50,6 +51,7 @@ func New(sim ocr.Processor, doc ocr.Processor) *Handler {
 	return &Handler{
 		ocr:    sim,
 		doc:    doc,
+		cache:  newResultCache(defaultCacheBytes, defaultCacheTTL),
 		render: convert.Pages,
 		renderStream: func(ctx context.Context, data []byte, filename string) (<-chan convert.PageImage, <-chan error) {
 			return convert.PagesStreamDPI(ctx, data, filename, DocDPI)
@@ -340,22 +342,42 @@ func (h *Handler) extractDocument(ctx *fasthttp.RequestCtx) {
 
 func (h *Handler) runGeneralOCR(ctx *fasthttp.RequestCtx, imageBytes []byte, route string) {
 	start := time.Now()
+	// The hash has to come before OCR: it is the only way to know the result
+	// is already cached. SHA-256 runs at GB/s, so even a 6 MB photo costs ~3 ms.
+	scope, _ := ctx.UserValue("user_id").(string)
+	key := keyFor(scope, imageBytes)
+	hashDur := time.Since(start)
+	imgHash := fmt.Sprintf("%x", key[:4])
+
+	if result, ok := h.cache.get(key); ok {
+		ctx.Response.Header.Set("X-Cache", "HIT")
+		ctx.Response.Header.Set("Server-Timing", fmt.Sprintf("hash;dur=%.1f, ocr;desc=cached;dur=0", msf(hashDur)))
+		log.Printf("[REQ %s] %s cache hit in %v | lines=%d", imgHash, route, time.Since(start), len(result.Lines))
+		writeJSON(ctx, result)
+		return
+	}
+
+	log.Printf("[REQ %s] [%s] %s called | size=%d bytes", imgHash, ctx.RemoteAddr().String(), route, len(imageBytes))
 	ocrCtx, cancel := context.WithTimeout(context.Background(), RequestTimeout)
 	defer cancel()
-
-	imgHash := fmt.Sprintf("%x", md5.Sum(imageBytes))[:8]
-	log.Printf("[REQ %s] [%s] %s called | size=%d bytes", imgHash, ctx.RemoteAddr().String(), route, len(imageBytes))
-
+	ocrStart := time.Now()
 	result := h.ocr.ProcessLines(ocrCtx, imageBytes)
-	elapsed := time.Since(start)
+	ocrDur := time.Since(ocrStart)
 	if isRequestTimeout(ocrCtx.Err()) || ocrResultTimedOut(result.Error) {
-		log.Printf("[REQ %s] %s timed out after %v", imgHash, route, elapsed)
+		log.Printf("[REQ %s] %s timed out after %v", imgHash, route, time.Since(start))
 		writeServerTimeout(ctx)
 		return
 	}
-	log.Printf("[REQ %s] %s completed in %v | content_ok=%v lines=%d", imgHash, route, elapsed, result.ContentOK, len(result.Lines))
+	log.Printf("[REQ %s] %s completed in %v | content_ok=%v lines=%d", imgHash, route, time.Since(start), result.ContentOK, len(result.Lines))
+	ctx.Response.Header.Set("X-Cache", "MISS")
+	ctx.Response.Header.Set("Server-Timing", fmt.Sprintf("hash;dur=%.1f, ocr;dur=%.1f", msf(hashDur), msf(ocrDur)))
 	writeJSON(ctx, result)
+	if result.Error == "" {
+		go h.cache.put(key, result) // stored off the request path
+	}
 }
+
+func msf(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 
 func (h *Handler) checkQuality(ctx *fasthttp.RequestCtx) {
 	var req ocrRequest

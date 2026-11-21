@@ -214,6 +214,18 @@ curl ${API_URL}/ocr/general -H "Authorization: Bearer $FASTOCR_KEY" \\
             </tr>
           </tbody>
         </table>
+        <p>Every OCR response also carries these headers. Browsers can read them too, because the OCR routes allow cross-origin calls with a Bearer key.</p>
+        <ul>
+          <li>
+            <code>X-Request-Id</code>: the ID shown for this call in your dashboard's request log.
+          </li>
+          <li>
+            <code>X-Cache</code>: <code>HIT</code> when you have sent the exact same image before. The result comes from a cache that stays private to your account and lasts up to 24 hours, so no OCR runs. <code>MISS</code> when it was read fresh. Image endpoints only.
+          </li>
+          <li>
+            <code>Server-Timing</code>: the time spent on OCR, for example <code>ocr;dur=412.3</code>. Anything above that in your round trip is upload and network time.
+          </li>
+        </ul>
 
         <h2 id="examples">Code examples</h2>
         <Tabs

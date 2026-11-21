@@ -23,7 +23,13 @@ const MODES: Record<Mode, { label: string; path: string; accept: string; sample:
   },
 }
 
-type Result = { status: number; ms: number; body: unknown; retryAfter: string | null }
+type Result = { status: number; ms: number; ocrMs: number | null; cache: string | null; body: unknown; retryAfter: string | null }
+
+// Server-Timing: "hash;dur=1.2, ocr;dur=410.5" -> 410.5
+function serverOcrMs(header: string | null): number | null {
+  const m = header?.match(/(?:^|,)\s*ocr(?:;[^,]*)?;dur=([\d.]+)/)
+  return m ? Number(m[1]) : null
+}
 
 const KEY_STORAGE = 'fastocr.playground.key'
 const KEY_SHAPE = /^focr_live_[0-9a-f]{16}_[0-9a-f]{64}$/
@@ -95,7 +101,9 @@ export function Playground() {
     form.append('file', file)
     const started = performance.now()
     try {
-      const res = await fetch(`/api${m.path}`, {
+      // Straight to the API, not through the site's /api rewrite: the extra
+      // proxy hop roughly doubled upload time for multi-MB images.
+      const res = await fetch(`${API_URL}${m.path}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${key.trim()}` },
         body: form,
@@ -107,7 +115,14 @@ export function Playground() {
       } catch {
         // Non-JSON (e.g. a proxy error page); show it as text.
       }
-      setResult({ status: res.status, ms: Math.round(performance.now() - started), body, retryAfter: res.headers.get('Retry-After') })
+      setResult({
+        status: res.status,
+        ms: Math.round(performance.now() - started),
+        ocrMs: serverOcrMs(res.headers.get('Server-Timing')),
+        cache: res.headers.get('X-Cache'),
+        body,
+        retryAfter: res.headers.get('Retry-After'),
+      })
     } catch {
       setFailure('Network error: the request did not reach the API.')
     } finally {
@@ -243,6 +258,15 @@ function ResultView({ result, showRaw, onToggleRaw }: { result: Result; showRaw:
       <div className="row small">
         <span className={ok ? 'badge ok' : 'badge bad'}>{result.status}</span>
         <span className="muted">{result.ms} ms round trip</span>
+        {result.cache === 'HIT' ? (
+          <span className="muted">· cached result</span>
+        ) : (
+          result.ocrMs !== null && (
+            <span className="muted" title="Time spent on OCR in the API. The rest is upload and network.">
+              · OCR {Math.round(result.ocrMs)} ms · network {Math.max(0, result.ms - Math.round(result.ocrMs))} ms
+            </span>
+          )
+        )}
         {ok && <span className="muted">· {lineCount} lines</span>}
         <button className="link small" onClick={onToggleRaw}>
           {showRaw ? 'Show text' : 'Show JSON'}

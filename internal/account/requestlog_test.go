@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,5 +149,42 @@ func TestUnknownKeysAreNotLogged(t *testing.T) {
 	h.do("POST", "/ocr/general", `{}`, "", "Bearer focr_live_0123456789abcdef_"+fmt.Sprintf("%064d", 0))
 	if n := len(h.svc.logs); n != 0 {
 		t.Fatalf("queued %d logs for an unknown key", n)
+	}
+}
+
+func TestOCRRoutesAllowCrossOriginBearerCalls(t *testing.T) {
+	h := newHarness(t)
+	var pre fasthttp.RequestCtx
+	pre.Request.Header.SetMethod("OPTIONS")
+	pre.Request.SetRequestURI("/ocr/general/upload")
+	pre.Request.Header.Set("Origin", "https://example.com")
+	pre.Request.Header.Set("Access-Control-Request-Method", "POST")
+	h.svc.Handle(&pre)
+	if pre.Response.StatusCode() != 204 || h.ocrHits != 0 {
+		t.Fatalf("preflight: status %d, ocr hits %d", pre.Response.StatusCode(), h.ocrHits)
+	}
+	if got := string(pre.Response.Header.Peek("Access-Control-Allow-Headers")); !strings.Contains(got, "Authorization") {
+		t.Fatalf("preflight must allow the Authorization header, got %q", got)
+	}
+	if pre.Response.Header.Peek("Access-Control-Allow-Credentials") != nil {
+		t.Fatal("OCR routes must not allow credentials")
+	}
+
+	cookie := h.signIn("cors@example.com")
+	_, secret := h.newKey(cookie)
+	var ctx fasthttp.RequestCtx
+	ctx.Request.Header.SetMethod("POST")
+	ctx.Request.SetRequestURI("/ocr/general")
+	ctx.Request.Header.Set("Authorization", "Bearer "+secret)
+	h.svc.Handle(&ctx)
+	if ctx.Response.StatusCode() != 200 || string(ctx.Response.Header.Peek("Access-Control-Allow-Origin")) != "*" {
+		t.Fatalf("POST: status %d, ACAO %q", ctx.Response.StatusCode(), ctx.Response.Header.Peek("Access-Control-Allow-Origin"))
+	}
+	if !strings.Contains(string(ctx.Response.Header.Peek("Access-Control-Expose-Headers")), "Server-Timing") {
+		t.Fatal("Server-Timing must be readable cross-origin")
+	}
+
+	if r := h.do("OPTIONS", "/v1/me", "", "", ""); r.status == 204 {
+		t.Fatal("session routes must not answer CORS preflights")
 	}
 }

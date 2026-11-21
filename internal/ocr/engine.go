@@ -254,14 +254,7 @@ func (e *Engine) RunOCR(img gocv.Mat) (string, error) {
 		return "", nil
 	}
 
-	// Reading order: top-to-bottom, then left-to-right by top-left corner.
-	sort.Slice(boxes, func(i, j int) bool {
-		yi, yj := boxes[i].pts[0].y, boxes[j].pts[0].y
-		if math.Abs(float64(yi-yj)) > 10 {
-			return yi < yj
-		}
-		return boxes[i].pts[0].x < boxes[j].pts[0].x
-	})
+	sortReadingOrder(boxes)
 
 	recStart := time.Now()
 	var lines []string
@@ -284,6 +277,17 @@ func (e *Engine) RunOCR(img gocv.Mat) (string, error) {
 	recMS := time.Since(recStart).Milliseconds()
 	log.Printf("[ocr] det_ms=%d rec_ms=%d box_count=%d lines=%d", detMS, recMS, len(boxes), len(lines))
 	return strings.Join(lines, "\n"), nil
+}
+
+// sortReadingOrder orders boxes top-to-bottom, then left-to-right by top-left corner.
+func sortReadingOrder(boxes []quad) {
+	sort.Slice(boxes, func(i, j int) bool {
+		yi, yj := boxes[i].pts[0].y, boxes[j].pts[0].y
+		if math.Abs(float64(yi-yj)) > 10 {
+			return yi < yj
+		}
+		return boxes[i].pts[0].x < boxes[j].pts[0].x
+	})
 }
 
 // point2f is a float coordinate in image space.

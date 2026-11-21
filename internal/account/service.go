@@ -170,6 +170,9 @@ func (s *Service) Handle(ctx *fasthttp.RequestCtx) {
 		defer cancel()
 		s.routeV1(ctx, c, path)
 	case ocrPaths[path]:
+		if allowCORS(ctx) {
+			return
+		}
 		c, cancel := context.WithTimeout(context.Background(), dbTimeout)
 		defer cancel()
 		s.gateOCR(ctx, c)
@@ -383,6 +386,24 @@ func (s *Service) revokeKey(ctx *fasthttp.RequestCtx, c context.Context, keyID s
 }
 
 // --- data plane ---
+
+// allowCORS lets browsers call the OCR routes straight from any origin. They
+// authenticate with a Bearer key, never a cookie, so no credentials are allowed
+// and the session routes under /v1/ stay same-origin. It reports whether the
+// request was a preflight that has been fully answered.
+func allowCORS(ctx *fasthttp.RequestCtx) bool {
+	h := &ctx.Response.Header
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Expose-Headers", "X-Request-Id, X-Cache, Server-Timing, Retry-After")
+	if !ctx.IsOptions() {
+		return false
+	}
+	h.Set("Access-Control-Allow-Methods", "POST")
+	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+	h.Set("Access-Control-Max-Age", "86400")
+	ctx.SetStatusCode(fasthttp.StatusNoContent)
+	return true
+}
 
 func (s *Service) gateOCR(ctx *fasthttp.RequestCtx, c context.Context) {
 	keyID, secret, ok := parseAPIKey(ctx.Request.Header.Peek("Authorization"))
