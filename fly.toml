@@ -1,0 +1,37 @@
+app = "fastocr"
+primary_region = "lhr"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  GOMAXPROCS = "0"
+
+# Entrypoint passes these flags through to the server; pprof disabled publicly.
+[experimental]
+  cmd = ["--addr", ":8000", "--models", "/app/models", "--model-set", "auto",
+         "--threads", "1", "--ocr-pool-size", "0", "--doc-pool-size", "0",
+         "--concurrency", "32", "--pprof", ""]
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 16
+    hard_limit = 32
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "120s"
+
+[[vm]]
+  size = "performance-2x"
+  memory = "4gb"
