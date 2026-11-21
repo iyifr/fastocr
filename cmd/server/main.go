@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"net"
@@ -13,6 +14,7 @@ import (
 
 	_ "go.uber.org/automaxprocs"
 
+	"github.com/iyifr/fastocr/internal/account"
 	"github.com/iyifr/fastocr/internal/handler"
 	"github.com/iyifr/fastocr/internal/ocr"
 	"github.com/valyala/fasthttp"
@@ -33,6 +35,7 @@ func main() {
 	ocrPoolSize := flag.Int("ocr-pool-size", 1, "SIM/general engine slots (0=auto: GOMAXPROCS/threads, cap 8)")
 	docPoolSize := flag.Int("doc-pool-size", 0, "document OCR engine slots for PDF/PPTX (0=auto: GOMAXPROCS/threads, cap 16)")
 	pprofAddr := flag.String("pprof", ":6060", "net/http pprof listen address (empty to disable)")
+	dbPath := flag.String("db", envOr("FASTOCR_DB", "./data/fastocr.db"), "SQLite path for accounts and API keys")
 
 	ocrMaxInflight := flag.Int("ocr-max-inflight", 0, "DEPRECATED: folded into -ocr-pool-size (used only as the budget when -ocr-pool-size=0)")
 	flag.Int("strategy-workers", 0, "DEPRECATED: ignored; fan-out is now throttled by the engine budget")
@@ -94,8 +97,19 @@ func main() {
 
 	h := handler.New(simPool, docPool)
 
+	store, err := account.OpenStore(*dbPath)
+	if err != nil {
+		log.Fatalf("[startup] %v", err)
+	}
+	defer store.Close()
+	auth := account.NewService(store, authMailer(), authConfig(), h.Route)
+	authCtx, stopAuth := context.WithCancel(context.Background())
+	authDone := make(chan struct{})
+	go func() { auth.Run(authCtx); close(authDone) }()
+	log.Printf("[startup] auth ready (db=%s)", *dbPath)
+
 	server := &fasthttp.Server{
-		Handler:                       h.Route,
+		Handler:                       auth.Handle,
 		Name:                          "ssp-scan-go",
 		Concurrency:                   *concurrency,
 		MaxRequestBodySize:            handler.MaxRequestBodySize,
@@ -119,6 +133,7 @@ func main() {
 		log.Println("[shutdown] shutting down...")
 		_ = server.Shutdown()
 	}()
+	defer func() { stopAuth(); <-authDone }()
 
 	log.Printf("[startup] ssp-scan-go ready — listening on %s, accepting requests", ln.Addr())
 	log.Printf("[startup]   health: GET  /")
@@ -127,8 +142,35 @@ func main() {
 	log.Printf("[startup]   document: POST /document/ocr")
 	log.Printf("[startup]   docs:     GET  /docs")
 	if err := server.Serve(ln); err != nil {
-		log.Fatalf("[startup] server error: %v", err)
+		log.Printf("[startup] server error: %v", err)
 	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func authConfig() account.Config {
+	secret := os.Getenv("AUTH_SECRET")
+	if len(secret) < 32 {
+		log.Fatalf("[startup] AUTH_SECRET must be set to at least 32 characters")
+	}
+	return account.Config{Secret: []byte(secret), InsecureCookie: os.Getenv("COOKIE_INSECURE") == "1"}
+}
+
+func authMailer() account.Mailer {
+	if key := os.Getenv("PLUNK_API_KEY"); key != "" {
+		return account.NewPlunkMailer(key, os.Getenv("PLUNK_FROM"))
+	}
+	if os.Getenv("AUTH_DEV_MAILER") == "1" {
+		log.Printf("[startup] WARNING: AUTH_DEV_MAILER=1, sign-in codes are logged instead of emailed")
+		return account.LogMailer{}
+	}
+	log.Fatalf("[startup] PLUNK_API_KEY is required (or AUTH_DEV_MAILER=1 for local dev)")
+	return nil
 }
 
 func warnDeprecatedFlags() {

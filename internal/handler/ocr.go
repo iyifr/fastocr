@@ -132,7 +132,7 @@ type errorDetail struct {
 
 func (h *Handler) healthCheck(ctx *fasthttp.RequestCtx) {
 	writeJSON(ctx, healthResponse{
-		Message: "SSP Scan OCR API is running — interactive docs at /docs",
+		Message: "fastocr API is running — interactive docs at /docs",
 		Status:  "healthy",
 	})
 }

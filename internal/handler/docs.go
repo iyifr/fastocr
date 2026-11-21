@@ -30,7 +30,7 @@ const swaggerUIHTML = `<!DOCTYPE html>
   <script>
     window.onload = function () {
       window.ui = SwaggerUIBundle({
-        url: '/openapi.json',
+        url: 'openapi.json',
         dom_id: '#swagger-ui',
         deepLinking: true,
         defaultModelsExpandDepth: 1,

@@ -8,3 +8,5 @@ ssp-scan-go
 *.exe
 *.log
 .git
+web/
+data/

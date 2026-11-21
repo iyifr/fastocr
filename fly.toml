@@ -6,6 +6,12 @@ primary_region = "lhr"
 
 [env]
   GOMAXPROCS = "0"
+  FASTOCR_DB = "/data/fastocr.db"
+
+# Accounts and API keys (SQLite). Secrets: AUTH_SECRET, PLUNK_API_KEY.
+[mounts]
+  source = "fastocr_data"
+  destination = "/data"
 
 # Entrypoint passes these flags through to the server; pprof disabled publicly.
 [experimental]
