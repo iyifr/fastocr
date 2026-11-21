@@ -34,7 +34,6 @@ FROM gocv/opencv:4.13.0
 RUN rm -rf /usr/local/go /root/go
 
 ARG TARGETARCH
-ARG ORT_VERSION=1.20.0
 
 # Base image apt sources are HTTP deb.debian.org; CI often blocks :80 to Fastly.
 ENV DEBIAN_FRONTEND=noninteractive
@@ -51,20 +50,8 @@ RUN set -eux; \
     echo '/usr/local/lib' > /etc/ld.so.conf.d/opencv-local.conf; \
     ldconfig
 
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
-    amd64) ort_arch="x64" ;; \
-    arm64) ort_arch="aarch64" ;; \
-    *) echo "unsupported ONNX Runtime architecture: ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
-    esac \
-    && tmp="$(mktemp -d)" \
-    && curl -fsSL -L --retry 3 \
-    -o "$tmp/onnxruntime.tgz" \
-    "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-${ort_arch}-${ORT_VERSION}.tgz" \
-    && tar -xzf "$tmp/onnxruntime.tgz" -C "$tmp" \
-    && cp -a "$tmp"/onnxruntime-linux-"$ort_arch"-"${ORT_VERSION}"/lib/libonnxruntime.so* /usr/local/lib/ \
-    && rm -rf "$tmp" \
-    && ldconfig
-
+# ONNX Runtime ships inside bundled/ocr-models.tar.gz (linux x86-64, v1.20.0);
+# the entrypoint extracts it to $MODELS_DIR and checks it matches the host.
 ENV LD_LIBRARY_PATH=/usr/local/lib
 
 WORKDIR /app
@@ -75,7 +62,7 @@ COPY scripts/extract_models.sh /app/scripts/extract_models.sh
 COPY scripts/docker-entrypoint.sh /app/scripts/docker-entrypoint.sh
 RUN chmod +x /app/scripts/*.sh
 
-ENV ORT_LIB_PATH=/usr/local/lib/libonnxruntime.so
+ENV ORT_LIB_PATH=/app/models/libonnxruntime.so
 ENV MODELS_DIR=/app/models
 ENV MODELS_BUNDLE=/app/bundled/ocr-models.tar.gz
 ENV GOMAXPROCS=0
