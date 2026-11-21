@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Differentiable Binarization — an interactive field guide</title>
+  <style>
+    :root {
+      --paper: #fbfaf3;
+      --ink: #171711;
+      --muted: #69685f;
+      --faint: #e8e5d8;
+      --panel: #f4f1e5;
+      --red: #b33a2b;
+      --blue: #235a73;
+      --yellow: #f5ca24;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+      --sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 17px;
+      line-height: 1.45;
+    }
+    button, input { font: inherit; }
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    .page {
+      width: min(1220px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: clamp(26px, 5vw, 72px) 0 60px;
+    }
+    header {
+      display: grid;
+      grid-template-columns: minmax(0, 760px) minmax(180px, 1fr);
+      gap: 44px;
+      align-items: end;
+      margin-bottom: 30px;
+    }
+    .eyebrow, .kicker, .stage-count, .micro-label {
+      font: 600 11px/1.2 var(--sans);
+      letter-spacing: .13em;
+      text-transform: uppercase;
+      color: var(--red);
+    }
+    h1 {
+      max-width: 760px;
+      margin: 9px 0 12px;
+      font-size: clamp(42px, 7vw, 84px);
+      font-weight: 400;
+      line-height: .93;
+      letter-spacing: -.045em;
+    }
+    .dek {
+      max-width: 690px;
+      margin: 0;
+      color: var(--muted);
+      font-size: clamp(17px, 2vw, 21px);
+    }
+    .equation {
+      align-self: end;
+      border-left: 1px solid var(--ink);
+      padding: 8px 0 8px 18px;
+      font: 15px/1.65 var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .equation b { color: var(--red); font-weight: 600; }
+    .example-switch {
+      display: flex;
+      gap: 7px;
+      margin: 0 0 12px;
+    }
+    .example-switch button, .step-button, .utility-button {
+      border: 1px solid #c9c5b7;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font: 600 12px/1 var(--sans);
+      letter-spacing: .02em;
+      transition: background .16s, color .16s, border-color .16s;
+    }
+    .example-switch button {
+      min-height: 46px;
+      padding: 0 17px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .example-switch button[aria-pressed="true"] {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--paper);
+    }
+    .example-switch svg { width: 28px; height: 28px; }
+    .studio {
+      border-top: 1px solid var(--ink);
+      border-bottom: 1px solid var(--ink);
+      padding: 12px 0 18px;
+    }
+    .stage-head {
+      min-height: 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+    }
+    .stage-title {
+      display: flex;
+      gap: 14px;
+      align-items: baseline;
+    }
+    .stage-title strong {
+      font: 600 14px/1.2 var(--sans);
+    }
+    .stage-title span:last-child {
+      color: var(--muted);
+      font-size: 14px;
+      font-style: italic;
+    }
+    .legend {
+      display: flex;
+      gap: 15px;
+      font: 11px/1.2 var(--sans);
+      color: var(--muted);
+    }
+    .legend i {
+      display: inline-block;
+      width: 18px;
+      height: 2px;
+      margin: 0 5px 3px 0;
+      background: var(--red);
+    }
+    .legend i.blue { background: var(--blue); }
+    .viewport {
+      position: relative;
+      aspect-ratio: 12 / 7;
+      overflow: hidden;
+      background: #d9d8d0;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: none;
+    }
+    #mainCanvas, #overlay {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #overlay { pointer-events: none; overflow: visible; }
+    .probe-card {
+      position: absolute;
+      z-index: 3;
+      width: 148px;
+      padding: 8px 10px;
+      border: 1px solid rgba(23,23,17,.35);
+      background: rgba(251,250,243,.94);
+      font: 11px/1.55 var(--mono);
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      opacity: 0;
+      transform: translate(12px, -50%);
+    }
+    .probe-card b { color: var(--red); font-weight: 600; }
+    .viewport:hover .probe-card { opacity: 1; }
+    .chapter-nav {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      margin-top: 10px;
+    }
+    .step-button {
+      position: relative;
+      min-height: 54px;
+      padding: 8px 10px;
+      border-width: 0 0 1px 0;
+      text-align: left;
+    }
+    .step-button::before {
+      content: "";
+      position: absolute;
+      top: -12px;
+      left: 0;
+      width: 100%;
+      height: 2px;
+      background: transparent;
+    }
+    .step-button.active { color: var(--ink); }
+    .step-button.active::before { background: var(--red); }
+    .step-button small {
+      display: block;
+      margin-top: 6px;
+      color: #858277;
+      font: 400 10px/1.2 var(--mono);
+    }
+    .transport {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 15px;
+      align-items: center;
+      margin-top: 14px;
+    }
+    .play {
+      width: 92px;
+      min-height: 38px;
+      border: 0;
+      background: var(--ink);
+      color: var(--paper);
+      cursor: pointer;
+      font: 600 12px/1 var(--sans);
+    }
+    .timeline, .range {
+      accent-color: var(--red);
+      cursor: pointer;
+    }
+    .timeline { width: 100%; }
+    .timecode { min-width: 58px; text-align: right; font: 11px/1 var(--mono); }
+    .lower {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(280px, .65fr);
+      gap: clamp(28px, 5vw, 70px);
+      margin-top: 28px;
+      align-items: start;
+    }
+    .explain-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 190px;
+      gap: 28px;
+    }
+    .caption-number {
+      float: left;
+      margin: 3px 12px 3px 0;
+      color: var(--red);
+      font: 600 34px/1 var(--serif);
+    }
+    #explanation { margin: 0; max-width: 680px; }
+    .sidenote {
+      margin: 0;
+      padding-left: 13px;
+      border-left: 1px solid #bdb8aa;
+      color: var(--muted);
+      font: 12px/1.5 var(--sans);
+    }
+    .controls-panel {
+      border-left: 1px solid #bdb8aa;
+      padding-left: 20px;
+    }
+    .control { margin: 0 0 20px; }
+    .control-head {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 7px;
+      font: 12px/1.2 var(--sans);
+    }
+    .control output { font-family: var(--mono); color: var(--red); }
+    .range { display: block; width: 100%; }
+    .control-note {
+      margin-top: 5px;
+      color: var(--muted);
+      font: 10px/1.4 var(--sans);
+    }
+    .response {
+      border-top: 1px solid var(--faint);
+      padding-top: 14px;
+    }
+    #curveCanvas { width: 100%; aspect-ratio: 2.2 / 1; display: block; }
+    .curve-caption {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font: 10px/1.2 var(--mono);
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 1px solid var(--faint);
+      border-bottom: 1px solid var(--faint);
+      margin-top: 22px;
+    }
+    .metric { padding: 14px 12px 14px 0; }
+    .metric + .metric { border-left: 1px solid var(--faint); padding-left: 14px; }
+    .metric b { display: block; font: 500 21px/1.1 var(--mono); }
+    .metric span { color: var(--muted); font: 10px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .08em; }
+    .utilities {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 18px;
+    }
+    .utility-button { padding: 9px 11px; }
+    .utility-button:hover { border-color: var(--ink); color: var(--ink); }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 30px;
+      margin-top: 34px;
+      color: var(--muted);
+      font: 11px/1.5 var(--sans);
+    }
+    .source-vectors {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    @media (max-width: 800px) {
+      header, .lower, .explain-grid { grid-template-columns: 1fr; }
+      header { gap: 20px; }
+      .equation { max-width: 340px; }
+      .controls-panel { border-left: 0; border-top: 1px solid var(--ink); padding: 22px 0 0; }
+      .sidenote { max-width: 480px; }
+      .legend { display: none; }
+    }
+    @media (max-width: 580px) {
+      .page { width: min(100% - 20px, 1220px); padding-top: 24px; }
+      h1 { font-size: 44px; }
+      .chapter-nav { grid-template-columns: 1fr 1fr; }
+      .step-button:last-child { grid-column: span 2; }
+      .transport { grid-template-columns: auto 1fr; }
+      .timecode { display: none; }
+      .stage-title span:last-child { display: none; }
+      .metrics { grid-template-columns: 1fr; }
+      .metric + .metric { border-left: 0; border-top: 1px solid var(--faint); padding-left: 0; }
+      footer { flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto !important; transition-duration: 0s !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <div>
+        <div class="eyebrow">A visual field guide · OCR text detection</div>
+        <h1>Differentiable binarization</h1>
+        <p class="dek">Watch a document become a probability field, acquire a learned local threshold, and resolve into text regions—without breaking the gradient that trains the detector.</p>
+      </div>
+      <div class="equation" role="math" aria-label="Differentiable binarization equation">
+        P = probability map<br>
+        T = threshold map<br>
+        <b>B = σ(k(P − T))</b>
+      </div>
+    </header>
+
+    <div class="example-switch" role="group" aria-label="Document example">
+      <button type="button" data-example="sim" aria-pressed="true">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="8" y="3" width="16" height="26" rx="2" fill="#f5ca24"/><path d="M11 18h10M11 21h10M11 24h7" stroke="currentColor" stroke-width="1.4"/></svg>
+        SIM pack
+      </button>
+      <button type="button" data-example="grocery" aria-pressed="false">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 3h18l-2 26-4-2-3 2-3-2-4 2z" fill="#eeeade" stroke="currentColor"/><path d="M10 10h12M10 14h9M10 18h11M10 22h7" stroke="currentColor"/></svg>
+        Grocery list
+      </button>
+    </div>
+
+    <section class="studio" aria-label="Interactive differentiable binarization visualization">
+      <div class="stage-head">
+        <div class="stage-title">
+          <span class="stage-count" id="stageCount">01 / 05</span>
+          <strong id="stageName">Source image</strong>
+          <span id="stageAside">vector artwork rasterized for the detector</span>
+        </div>
+        <div class="legend"><span><i></i>kept region</span><span><i class="blue"></i>local threshold</span></div>
+      </div>
+      <div class="viewport" id="viewport">
+        <canvas id="mainCanvas" width="960" height="560" role="img" aria-label="Rendered OCR processing stage"></canvas>
+        <svg id="overlay" viewBox="0 0 960 560" aria-hidden="true">
+          <g id="boxLayer"></g>
+          <g id="probeLayer" opacity="0">
+            <line id="probeX" x1="0" x2="960" stroke="#b33a2b" stroke-width="1" stroke-dasharray="4 5"/>
+            <line id="probeY" y1="0" y2="560" stroke="#b33a2b" stroke-width="1" stroke-dasharray="4 5"/>
+            <circle id="probeDot" r="6" fill="#fbfaf3" stroke="#b33a2b" stroke-width="2"/>
+          </g>
+        </svg>
+        <div class="probe-card" id="probeCard">x 000 · y 000<br>P <b>0.000</b> · T 0.000<br>B 0.000</div>
+      </div>
+
+      <nav class="chapter-nav" id="chapterNav" aria-label="Algorithm stages"></nav>
+      <div class="transport">
+        <button class="play" id="playButton" type="button">Play</button>
+        <input class="timeline" id="timeline" type="range" min="0" max="1000" value="0" aria-label="Animation timeline">
+        <span class="timecode" id="timecode">00.0 s</span>
+      </div>
+    </section>
+
+    <section class="lower">
+      <div>
+        <div class="explain-grid">
+          <p id="explanation"><span class="caption-number">1</span>The source is authored as resolution-independent SVG: clean enough to study, imperfect enough to expose the detector’s decisions. In production this is a photograph tensor.</p>
+          <p class="sidenote" id="sidenote">The browser rasterizes the SVG into an off-screen canvas. Every later view is computed from those pixels, not a pre-rendered illustration.</p>
+        </div>
+        <div class="metrics" aria-live="polite">
+          <div class="metric"><b id="regionMetric">—</b><span>candidate regions</span></div>
+          <div class="metric"><b id="inkMetric">—</b><span>soft foreground</span></div>
+          <div class="metric"><b id="contrastMetric">—</b><span>mean separation P − T</span></div>
+        </div>
+        <div class="utilities">
+          <button class="utility-button" id="savePng" type="button">Save current frame · PNG</button>
+          <button class="utility-button" id="saveSvg" type="button">Save source artwork · SVG</button>
+          <button class="utility-button" id="reset" type="button">Reset parameters</button>
+        </div>
+      </div>
+
+      <aside class="controls-panel" aria-label="Model controls">
+        <div class="kicker">Interrogate the model</div>
+        <div class="control">
+          <div class="control-head"><label for="steepness">Steepness k</label><output id="steepnessOut">50</output></div>
+          <input class="range" id="steepness" type="range" min="4" max="100" value="50">
+          <div class="control-note">Higher k approaches a hard step; lower k preserves a broad gradient.</div>
+        </div>
+        <div class="control">
+          <div class="control-head"><label for="bias">Threshold bias</label><output id="biasOut">+0.00</output></div>
+          <input class="range" id="bias" type="range" min="-20" max="20" value="0">
+          <div class="control-note">A controlled offset to the synthetic local threshold map T(x,y).</div>
+        </div>
+        <div class="control">
+          <div class="control-head"><label for="cutoff">Display cutoff</label><output id="cutoffOut">0.62</output></div>
+          <input class="range" id="cutoff" type="range" min="45" max="85" value="62">
+          <div class="control-note">Used only to trace components; it does not change the soft B map.</div>
+        </div>
+        <div class="response">
+          <div class="micro-label">Transfer function</div>
+          <canvas id="curveCanvas" width="360" height="160" role="img" aria-label="Sigmoid transfer function chart"></canvas>
+          <div class="curve-caption"><span>P − T = −0.5</span><span>0</span><span>+0.5</span></div>
+        </div>
+      </aside>
+    </section>
+
+    <footer>
+      <span>Hybrid rendering: SVG source · Canvas pixel fields · SVG vector annotations</span>
+      <span>Space: play/pause · ←/→: move between stages · hover: inspect a pixel</span>
+    </footer>
+  </main>
+
+  <div class="source-vectors" aria-hidden="true" id="sourceVectors"></div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const VIEW_W = 960, VIEW_H = 560, W = 480, H = 280;
+    const NS = "http://www.w3.org/2000/svg";
+    const stages = [
+      { key: "source", name: "Source image", short: "source", aside: "vector artwork rasterized for the detector",
+        body: "The source is authored as resolution-independent SVG: clean enough to study, imperfect enough to expose the detector’s decisions. In production this is a photograph tensor.",
+        note: "The browser rasterizes the SVG into an off-screen canvas. Every later view is computed from those pixels, not a pre-rendered illustration." },
+      { key: "probability", name: "Probability map P", short: "P(x,y)", aside: "estimated likelihood that each pixel belongs to text",
+        body: "The probability head predicts P(x,y). White means strong evidence of a text stroke; black means background. Notice that paper texture, shadows, and card graphics produce uncertain grey values.",
+        note: "This browser model derives P from luminance and local contrast. A trained DB network learns the same kind of field from features rather than using this hand-made proxy." },
+      { key: "threshold", name: "Threshold map T", short: "T(x,y)", aside: "a decision boundary that bends across the image",
+        body: "A second head predicts T(x,y), a threshold that varies by location. This is the crucial difference from applying one global number to the entire document.",
+        note: "Blue contour lines are isovalues of T. A raised local threshold suppresses textured backgrounds while a lower one admits faint strokes." },
+      { key: "soft", name: "Differentiable map B", short: "σ(kΔ)", aside: "the smooth approximation to a binary image",
+        body: "Subtract T from P, multiply by k, then pass the result through a sigmoid. The output looks binary, but the narrow grey boundary still carries a gradient for back-propagation.",
+        note: "At inference time B can be cut into foreground and background. During training, its smooth edge lets loss flow into both prediction heads." },
+      { key: "regions", name: "Text regions", short: "regions", aside: "connected components become detector proposals",
+        body: "The soft map is cut only for display, lightly joined, and traced into connected components. The red rectangles are the regions that would be unclipped, warped, and sent to recognition.",
+        note: "Real DB post-processing extracts contours, scores polygons, and expands them with an unclip ratio. Here the same idea is reduced to transparent browser-native operations." }
+    ];
+
+    const sourceSVG = {
+      sim: () => `<svg xmlns="${NS}" viewBox="0 0 960 560">
+        <defs>
+          <pattern id="desk" width="34" height="34" patternUnits="userSpaceOnUse"><rect width="34" height="34" fill="#334239"/><path d="M0 8h34M0 25h34M8 0v34M25 0v34" stroke="#415047" stroke-width=".7" opacity=".45"/></pattern>
+          <filter id="paperShadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="2" dy="7" stdDeviation="8" flood-color="#101712" flood-opacity=".34"/></filter>
+          <linearGradient id="cardPaint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f9d72f"/><stop offset=".7" stop-color="#f2c51c"/><stop offset="1" stop-color="#dda90d"/></linearGradient>
+          <pattern id="chip" width="36" height="28" patternUnits="userSpaceOnUse"><rect width="36" height="28" fill="#c59d3a"/><path d="M18 0v28M0 14h36" stroke="#80631d" stroke-width="1"/></pattern>
+        </defs>
+        <rect width="960" height="560" fill="url(#desk)"/>
+        <g transform="translate(286 42) rotate(-2 194 236)" filter="url(#paperShadow)">
+          <path d="M18 0h351l19 20v432l-20 20H18A18 18 0 0 1 0 454V18A18 18 0 0 1 18 0z" fill="url(#cardPaint)"/>
+          <path d="M305 0h64l19 20v65z" fill="#f8df57" opacity=".8"/>
+          <circle cx="194" cy="70" r="42" fill="#111"/>
+          <text x="194" y="81" text-anchor="middle" font-family="Arial,sans-serif" font-size="31" font-weight="800" fill="#f5ca24">MTN</text>
+          <text x="194" y="130" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" letter-spacing="3" fill="#161610">STARTER PACK</text>
+          <rect x="117" y="155" width="154" height="118" rx="9" fill="url(#chip)" stroke="#8b6e25" stroke-width="2"/>
+          <path d="M117 202h154M166 155v118M223 155v118" stroke="#80631d" stroke-width="2"/>
+          <g font-family="Courier New,monospace" fill="#181711">
+            <text x="34" y="309" font-family="Arial,sans-serif" font-size="10" font-weight="700" letter-spacing="1.5">SIM SERIAL</text>
+            <text x="34" y="333" font-size="15" font-weight="700">8923 4010 0051 4636 8580</text>
+            <text x="34" y="368" font-size="14">PUK  32884350</text>
+          </g>
+          <g fill="#171711">
+            ${[0,7,12,21,29,34,44,50,61,67,75,87,94,101,111,118,126,139,146,154,163,173,181,190,201,208,219,228,236,247,254,264,276,284,293,305].map((x,i) => `<rect x="${35+x}" y="393" width="${i%5===0?5:i%3===0?3:2}" height="42"/>`).join("")}
+          </g>
+          <text x="194" y="456" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" font-weight="700" fill="#403a20">connect · share · everywhere</text>
+        </g>
+        <text x="36" y="518" font-family="Georgia,serif" font-size="14" fill="#d6ddd4">mobile capture / matte surface / uneven illumination</text>
+      </svg>`,
+      grocery: () => `<svg xmlns="${NS}" viewBox="0 0 960 560">
+        <defs>
+          <pattern id="cloth" width="56" height="56" patternUnits="userSpaceOnUse"><rect width="56" height="56" fill="#b9a78f"/><path d="M0 14h56M0 42h56M14 0v56M42 0v56" stroke="#a7947b" stroke-width="2" opacity=".55"/></pattern>
+          <filter id="noteShadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="3" dy="7" stdDeviation="7" flood-color="#41382e" flood-opacity=".3"/></filter>
+          <linearGradient id="paperPaint" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fffdf2"/><stop offset=".65" stop-color="#f5f0dd"/><stop offset="1" stop-color="#dfd6bb"/></linearGradient>
+          <filter id="wobble"><feTurbulence baseFrequency=".012 .08" numOctaves="1" seed="8" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.2"/></filter>
+        </defs>
+        <rect width="960" height="560" fill="url(#cloth)"/>
+        <g transform="translate(270 25) rotate(1.8 210 250)" filter="url(#noteShadow)">
+          <path d="M10 5Q28-2 45 4Q63-3 82 4Q99-2 118 4Q138-3 157 4Q176-2 194 4Q214-3 233 4Q254-2 274 4Q294-3 313 4Q335-2 354 4Q375-3 410 5L418 485l-18 9-21-5-23 9-21-8-22 8-23-9-21 8-22-8-22 8-21-8-22 8-23-9-22 9-22-8-22 8-22-9-21 7-24-8-20 7-22-9-19 7-19-11z" fill="url(#paperPaint)"/>
+          <line x1="68" y1="25" x2="68" y2="470" stroke="#d88b7e" stroke-width="1.5" opacity=".65"/>
+          ${[80,125,170,215,260,305,350,395,440].map(y => `<line x1="24" y1="${y}" x2="393" y2="${y}" stroke="#92b3c4" stroke-width="1" opacity=".52"/>`).join("")}
+          <g font-family="Comic Sans MS,Bradley Hand,cursive" fill="#263d55" filter="url(#wobble)">
+            <text x="94" y="64" font-size="28" font-weight="700" transform="rotate(-1 94 64)">Saturday groceries</text>
+            <text x="94" y="113" font-size="23">2 avocados</text>
+            <text x="94" y="158" font-size="23">oat milk</text>
+            <text x="94" y="203" font-size="23">tomatoes  x 6</text>
+            <text x="94" y="248" font-size="23">sourdough</text>
+            <text x="94" y="293" font-size="23">coffee beans</text>
+            <text x="94" y="338" font-size="23">lemons + ginger</text>
+            <text x="94" y="383" font-size="23" opacity=".57">dish soap</text>
+          </g>
+          <g fill="none" stroke="#263d55" stroke-width="2">
+            ${[97,142,187,232,277,322,367].map(y => `<rect x="39" y="${y-17}" width="17" height="17" rx="2"/>`).join("")}
+            <path d="M40 321l7 8 13-20" stroke-width="3"/>
+          </g>
+          <text x="266" y="454" font-family="Comic Sans MS,cursive" font-size="16" fill="#9b493e" transform="rotate(-4 266 454)">remember bags!</text>
+        </g>
+        <text x="34" y="522" font-family="Georgia,serif" font-size="14" fill="#55493c">handwriting / ruled paper / low-contrast final line</text>
+      </svg>`
+    };
+
+    const $ = id => document.getElementById(id);
+    const main = $("mainCanvas"), mctx = main.getContext("2d");
+    const work = document.createElement("canvas"), wctx = work.getContext("2d", { willReadFrequently: true });
+    const fieldCanvas = document.createElement("canvas"), fctx = fieldCanvas.getContext("2d");
+    work.width = fieldCanvas.width = W; work.height = fieldCanvas.height = H;
+    const state = { example: "sim", stage: 0, progress: 0, playing: false, k: 50, bias: 0, cutoff: .62, image: null, p: null, t: null, b: null, boxes: [], raf: 0, last: 0 };
+
+    function clamp(v, lo = 0, hi = 1) { return Math.max(lo, Math.min(hi, v)); }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smooth(t) { t = clamp(t); return t * t * (3 - 2 * t); }
+
+    function renderSourceSVG() {
+      const markup = sourceSVG[state.example]();
+      $("sourceVectors").innerHTML = markup;
+      const blob = new Blob([markup], { type: "image/svg+xml" });
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        state.image = img;
+        deriveFields();
+        render();
+      };
+      img.src = url;
+    }
+
+    function boxBlur(src, radius) {
+      const tmp = new Float32Array(W * H), out = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        let sum = 0;
+        for (let x = -radius; x <= radius; x++) sum += src[y * W + clamp(x, 0, W - 1)];
+        for (let x = 0; x < W; x++) {
+          tmp[y * W + x] = sum / (radius * 2 + 1);
+          sum += src[y * W + clamp(x + radius + 1, 0, W - 1)] - src[y * W + clamp(x - radius, 0, W - 1)];
+        }
+      }
+      for (let x = 0; x < W; x++) {
+        let sum = 0;
+        for (let y = -radius; y <= radius; y++) sum += tmp[clamp(y, 0, H - 1) * W + x];
+        for (let y = 0; y < H; y++) {
+          out[y * W + x] = sum / (radius * 2 + 1);
+          sum += tmp[clamp(y + radius + 1, 0, H - 1) * W + x] - tmp[clamp(y - radius, 0, H - 1) * W + x];
+        }
+      }
+      return out;
+    }
+
+    function deriveFields() {
+      wctx.clearRect(0, 0, W, H);
+      wctx.drawImage(state.image, 0, 0, W, H);
+      const pixels = wctx.getImageData(0, 0, W, H).data;
+      const darkness = new Float32Array(W * H);
+      for (let i = 0; i < darkness.length; i++) {
+        const r = pixels[i * 4] / 255, g = pixels[i * 4 + 1] / 255, b = pixels[i * 4 + 2] / 255;
+        const lum = .2126 * r + .7152 * g + .0722 * b;
+        darkness[i] = clamp((.84 - lum) / .72);
+      }
+      const broad = boxBlur(darkness, 12);
+      const local = boxBlur(darkness, 3);
+      state.p = new Float32Array(W * H);
+      state.t = new Float32Array(W * H);
+      for (let i = 0; i < state.p.length; i++) {
+        const detail = Math.max(0, darkness[i] - broad[i] * .74);
+        state.p[i] = clamp(detail * 1.65 + darkness[i] * .28);
+        state.t[i] = clamp(.30 + broad[i] * .38 + local[i] * .10 + state.bias);
+      }
+      rebuildSoft();
+    }
+
+    function rebuildSoft() {
+      if (!state.p) return;
+      state.b = new Float32Array(W * H);
+      for (let i = 0; i < state.b.length; i++) {
+        state.t[i] = clamp(state.t[i] + state.bias - (state._lastBias || 0));
+        state.b[i] = 1 / (1 + Math.exp(-state.k * (state.p[i] - state.t[i])));
+      }
+      state._lastBias = state.bias;
+      state.boxes = traceRegions();
+      updateMetrics();
+      drawCurve();
+      render();
+    }
+
+    function traceRegions() {
+      const raw = new Uint8Array(W * H);
+      for (let i = 0; i < raw.length; i++) raw[i] = state.b[i] > state.cutoff ? 1 : 0;
+      const joined = new Uint8Array(W * H);
+      const rx = state.example === "grocery" ? 4 : 3, ry = 1;
+      for (let y = ry; y < H - ry; y++) for (let x = rx; x < W - rx; x++) {
+        let on = 0;
+        for (let yy = -ry; yy <= ry && !on; yy++) for (let xx = -rx; xx <= rx; xx++) {
+          if (raw[(y + yy) * W + x + xx]) { on = 1; break; }
+        }
+        joined[y * W + x] = on;
+      }
+      const seen = new Uint8Array(W * H), boxes = [];
+      const stack = new Int32Array(W * H);
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const start = y * W + x;
+        if (!joined[start] || seen[start]) continue;
+        let top = 0, count = 0, minX = x, maxX = x, minY = y, maxY = y;
+        stack[top++] = start; seen[start] = 1;
+        while (top) {
+          const q = stack[--top], qx = q % W, qy = (q / W) | 0;
+          count++; minX = Math.min(minX, qx); maxX = Math.max(maxX, qx); minY = Math.min(minY, qy); maxY = Math.max(maxY, qy);
+          const neighbors = [q - 1, q + 1, q - W, q + W];
+          for (const n of neighbors) if (joined[n] && !seen[n]) { seen[n] = 1; stack[top++] = n; }
+        }
+        const bw = maxX - minX + 1, bh = maxY - minY + 1;
+        if (count > 20 && bw > 7 && bh > 3 && bw * bh < W * H * .18) boxes.push({ x: minX, y: minY, w: bw, h: bh, count });
+      }
+      return boxes.sort((a, b) => b.count - a.count).slice(0, 18);
+    }
+
+    function fieldImage(kind) {
+      const image = fctx.createImageData(W, H), d = image.data;
+      for (let i = 0; i < W * H; i++) {
+        let r, g, b;
+        if (kind === "probability") {
+          const v = Math.round(state.p[i] * 255); r = g = b = v;
+        } else if (kind === "threshold") {
+          const v = state.t[i];
+          r = Math.round(lerp(23, 224, v)); g = Math.round(lerp(47, 207, v)); b = Math.round(lerp(59, 164, v));
+        } else {
+          const v = Math.round(state.b[i] * 255); r = g = b = v;
+        }
+        d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b; d[i * 4 + 3] = 255;
+      }
+      fctx.putImageData(image, 0, 0);
+      return fieldCanvas;
+    }
+
+    function drawStage(stageIndex, alpha = 1) {
+      if (!state.image || !state.p) return;
+      mctx.save();
+      mctx.globalAlpha = alpha;
+      mctx.imageSmoothingEnabled = true;
+      const key = stages[stageIndex].key;
+      if (key === "source") mctx.drawImage(state.image, 0, 0, VIEW_W, VIEW_H);
+      else {
+        const kind = key === "regions" ? "soft" : key;
+        mctx.imageSmoothingEnabled = key !== "soft" && key !== "regions";
+        mctx.drawImage(fieldImage(kind), 0, 0, VIEW_W, VIEW_H);
+        if (key === "regions") {
+          mctx.globalCompositeOperation = "multiply";
+          mctx.globalAlpha = alpha * .28;
+          mctx.drawImage(state.image, 0, 0, VIEW_W, VIEW_H);
+        }
+      }
+      mctx.restore();
+    }
+
+    function drawThresholdContours(alpha) {
+      if (alpha <= .01 || !state.t) return;
+      mctx.save();
+      mctx.globalAlpha = alpha * .8;
+      mctx.strokeStyle = "#d8e7eb";
+      mctx.lineWidth = 1;
+      for (const level of [.35, .45, .55]) {
+        mctx.beginPath();
+        for (let y = 3; y < H - 3; y += 4) for (let x = 3; x < W - 3; x += 4) {
+          const here = state.t[y * W + x] >= level;
+          const right = state.t[y * W + x + 4] >= level;
+          const down = state.t[(y + 4) * W + x] >= level;
+          if (here !== right) { mctx.moveTo((x + 2) * 2, y * 2); mctx.lineTo((x + 2) * 2, (y + 4) * 2); }
+          if (here !== down) { mctx.moveTo(x * 2, (y + 2) * 2); mctx.lineTo((x + 4) * 2, (y + 2) * 2); }
+        }
+        mctx.stroke();
+      }
+      mctx.restore();
+    }
+
+    function drawBoxes(alpha) {
+      const layer = $("boxLayer");
+      layer.innerHTML = "";
+      if (alpha <= .01) return;
+      state.boxes.forEach((box, i) => {
+        const pad = 4 + Math.min(10, Math.sqrt(box.count) * .25);
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("x", box.x * 2 - pad); rect.setAttribute("y", box.y * 2 - pad);
+        rect.setAttribute("width", box.w * 2 + pad * 2); rect.setAttribute("height", box.h * 2 + pad * 2);
+        rect.setAttribute("fill", "none"); rect.setAttribute("stroke", "#b33a2b");
+        rect.setAttribute("stroke-width", i < 5 ? "2" : "1.2"); rect.setAttribute("opacity", alpha * (i < 8 ? .95 : .55));
+        layer.appendChild(rect);
+        if (i < 6) {
+          const label = document.createElementNS(NS, "text");
+          label.setAttribute("x", box.x * 2 - pad); label.setAttribute("y", Math.max(13, box.y * 2 - pad - 5));
+          label.setAttribute("font-family", "ui-monospace,monospace"); label.setAttribute("font-size", "10");
+          label.setAttribute("fill", "#b33a2b"); label.setAttribute("opacity", alpha);
+          label.textContent = `r${String(i + 1).padStart(2, "0")}`;
+          layer.appendChild(label);
+        }
+      });
+    }
+
+    function render() {
+      if (!state.image || !state.p) return;
+      const exact = state.progress * (stages.length - 1);
+      const from = Math.floor(exact), to = Math.min(stages.length - 1, from + 1), mix = smooth(exact - from);
+      mctx.clearRect(0, 0, VIEW_W, VIEW_H);
+      drawStage(from, 1);
+      if (to !== from && mix > 0) drawStage(to, mix);
+      const thresholdAlpha = (from === 2 ? 1 - mix : 0) + (to === 2 ? mix : 0);
+      drawThresholdContours(thresholdAlpha);
+      const regionAlpha = clamp((exact - 3.55) / .45);
+      drawBoxes(regionAlpha);
+      const nearest = Math.round(exact);
+      if (nearest !== state.stage) {
+        state.stage = nearest;
+        updateCopy();
+      }
+      $("timeline").value = Math.round(state.progress * 1000);
+      $("timecode").textContent = `${(state.progress * 8).toFixed(1).padStart(4, "0")} s`;
+    }
+
+    function updateCopy() {
+      const s = stages[state.stage];
+      $("stageCount").textContent = `${String(state.stage + 1).padStart(2, "0")} / 05`;
+      $("stageName").textContent = s.name;
+      $("stageAside").textContent = s.aside;
+      $("explanation").innerHTML = `<span class="caption-number">${state.stage + 1}</span>${s.body}`;
+      $("sidenote").textContent = s.note;
+      document.querySelectorAll(".step-button").forEach((b, i) => b.classList.toggle("active", i === state.stage));
+    }
+
+    function updateMetrics() {
+      let ink = 0, separation = 0, foreground = 0;
+      for (let i = 0; i < state.b.length; i++) {
+        ink += state.b[i];
+        if (state.b[i] > .5) { separation += state.p[i] - state.t[i]; foreground++; }
+      }
+      $("regionMetric").textContent = state.boxes.length;
+      $("inkMetric").textContent = `${(ink / state.b.length * 100).toFixed(1)}%`;
+      $("contrastMetric").textContent = foreground ? (separation / foreground).toFixed(3) : "0.000";
+    }
+
+    function drawCurve() {
+      const c = $("curveCanvas"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+      const cssW = c.clientWidth || 320, cssH = cssW / 2.2;
+      c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr);
+      ctx.scale(dpr, dpr); ctx.clearRect(0, 0, cssW, cssH);
+      const pad = 16, w = cssW - pad * 2, h = cssH - pad * 2;
+      ctx.strokeStyle = "#d6d2c4"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pad, pad + h / 2); ctx.lineTo(pad + w, pad + h / 2);
+      ctx.moveTo(pad + w / 2, pad); ctx.lineTo(pad + w / 2, pad + h); ctx.stroke();
+      ctx.strokeStyle = "#b33a2b"; ctx.lineWidth = 2; ctx.beginPath();
+      for (let x = 0; x <= w; x++) {
+        const delta = x / w - .5, yv = 1 / (1 + Math.exp(-state.k * delta));
+        const y = pad + h * (1 - yv);
+        x ? ctx.lineTo(pad + x, y) : ctx.moveTo(pad + x, y);
+      }
+      ctx.stroke();
+      ctx.fillStyle = "#235a73"; ctx.beginPath(); ctx.arc(pad + w / 2, pad + h / 2, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function buildNav() {
+      stages.forEach((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "step-button"; b.innerHTML = `${i + 1}. ${s.short}<small>${s.name}</small>`;
+        b.addEventListener("click", () => goTo(i));
+        $("chapterNav").appendChild(b);
+      });
+    }
+
+    function goTo(i) {
+      state.playing = false; $("playButton").textContent = "Play";
+      state.progress = i / (stages.length - 1);
+      render();
+    }
+
+    function animate(now) {
+      if (!state.last) state.last = now;
+      const dt = Math.min(50, now - state.last); state.last = now;
+      if (state.playing) {
+        state.progress += dt / 8000;
+        if (state.progress >= 1) { state.progress = 1; state.playing = false; $("playButton").textContent = "Replay"; }
+        render();
+      }
+      state.raf = requestAnimationFrame(animate);
+    }
+
+    function pointerProbe(event) {
+      if (!state.p) return;
+      const rect = $("viewport").getBoundingClientRect();
+      const nx = clamp((event.clientX - rect.left) / rect.width), ny = clamp((event.clientY - rect.top) / rect.height);
+      const x = Math.min(W - 1, Math.floor(nx * W)), y = Math.min(H - 1, Math.floor(ny * H)), i = y * W + x;
+      $("probeX").setAttribute("y1", ny * VIEW_H); $("probeX").setAttribute("y2", ny * VIEW_H);
+      $("probeY").setAttribute("x1", nx * VIEW_W); $("probeY").setAttribute("x2", nx * VIEW_W);
+      $("probeDot").setAttribute("cx", nx * VIEW_W); $("probeDot").setAttribute("cy", ny * VIEW_H);
+      $("probeLayer").setAttribute("opacity", "1");
+      const card = $("probeCard");
+      card.style.left = `${nx * 100}%`; card.style.top = `${ny * 100}%`;
+      if (nx > .78) card.style.transform = "translate(calc(-100% - 12px), -50%)";
+      else card.style.transform = "translate(12px, -50%)";
+      card.innerHTML = `x ${String(x).padStart(3, "0")} · y ${String(y).padStart(3, "0")}<br>P <b>${state.p[i].toFixed(3)}</b> · T ${state.t[i].toFixed(3)}<br>B ${state.b[i].toFixed(3)}`;
+    }
+
+    function download(name, href) {
+      const a = document.createElement("a"); a.download = name; a.href = href; a.click();
+      if (href.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(href), 1000);
+    }
+
+    buildNav();
+    renderSourceSVG();
+    drawCurve();
+    updateCopy();
+    state.raf = requestAnimationFrame(animate);
+
+    document.querySelectorAll("[data-example]").forEach(button => button.addEventListener("click", () => {
+      state.example = button.dataset.example;
+      document.querySelectorAll("[data-example]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+      renderSourceSVG();
+    }));
+    $("playButton").addEventListener("click", () => {
+      if (state.progress >= 1) state.progress = 0;
+      state.playing = !state.playing;
+      $("playButton").textContent = state.playing ? "Pause" : "Play";
+      state.last = performance.now();
+    });
+    $("timeline").addEventListener("input", event => {
+      state.playing = false; $("playButton").textContent = "Play";
+      state.progress = event.target.value / 1000; render();
+    });
+    $("steepness").addEventListener("input", event => {
+      state.k = +event.target.value; $("steepnessOut").textContent = state.k; rebuildSoft();
+    });
+    $("bias").addEventListener("input", event => {
+      state.bias = +event.target.value / 100;
+      $("biasOut").textContent = `${state.bias >= 0 ? "+" : ""}${state.bias.toFixed(2)}`;
+      rebuildSoft();
+    });
+    $("cutoff").addEventListener("input", event => {
+      state.cutoff = +event.target.value / 100; $("cutoffOut").textContent = state.cutoff.toFixed(2);
+      state.boxes = traceRegions(); updateMetrics(); render();
+    });
+    $("viewport").addEventListener("pointermove", pointerProbe);
+    $("viewport").addEventListener("pointerleave", () => $("probeLayer").setAttribute("opacity", "0"));
+    $("savePng").addEventListener("click", () => download(`db-${state.example}-${stages[state.stage].key}.png`, main.toDataURL("image/png")));
+    $("saveSvg").addEventListener("click", () => download(`db-${state.example}-source.svg`, URL.createObjectURL(new Blob([sourceSVG[state.example]()], { type: "image/svg+xml" }))));
+    $("reset").addEventListener("click", () => {
+      state.k = 50; state.bias = 0; state.cutoff = .62; state._lastBias = 0;
+      $("steepness").value = 50; $("bias").value = 0; $("cutoff").value = 62;
+      $("steepnessOut").textContent = "50"; $("biasOut").textContent = "+0.00"; $("cutoffOut").textContent = "0.62";
+      deriveFields();
+    });
+    window.addEventListener("keydown", event => {
+      if (event.target.matches("input")) return;
+      if (event.code === "Space") { event.preventDefault(); $("playButton").click(); }
+      if (event.key === "ArrowRight") goTo(Math.min(4, state.stage + 1));
+      if (event.key === "ArrowLeft") goTo(Math.max(0, state.stage - 1));
+    });
+    window.addEventListener("resize", drawCurve);
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SSP-Scan OCR Engine Pool — 2 Slots</title>
+<style>
+  /*
+   * Radix Brown Dark palette reference:
+   * brown1:  #12110f   brown2:  #1c1917   brown3:  #28211d
+   * brown4:  #322922   brown5:  #3e3128   brown6:  #4d3c2f
+   * brown7:  #614a39   brown8:  #7c5f46   brown9:  #ad7f58
+   * brown10: #b88c67   brown11: #dbb594   brown12: #f2e1ca
+   *
+   * Radix accent colors (dark):
+   * amber9:  #ffb224   amber11: #f1a10d
+   * grass9:  #46a758   grass11: #63c174
+   * red9:    #e5484d   red11:   #ff6369
+   * sand12:  #eeeeee
+   */
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #12110f; color: #dbb594;
+    font-family: 'SF Mono', 'Fira Code', 'Menlo', monospace;
+    overflow-x: hidden; min-height: 100vh;
+  }
+
+  header { text-align: center; padding: 24px 16px 10px; }
+  header h1 { font-size: 17px; font-weight: 600; color: #f2e1ca; letter-spacing: 1px; }
+  header p  { font-size: 11px; color: #7c5f46; margin-top: 4px; }
+
+  .controls {
+    display: flex; justify-content: center; gap: 8px; padding: 10px 12px; flex-wrap: wrap;
+  }
+  .controls button {
+    background: #1c1917; border: 1px solid #3e3128; color: #dbb594;
+    padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    font-family: inherit; font-size: 11px; font-weight: 500;
+    transition: background .15s, border-color .15s, transform .1s;
+  }
+  .controls button:hover { background: #28211d; border-color: #614a39; }
+  .controls button:active { transform: scale(.97); }
+
+  .legend {
+    display: flex; gap: 14px; justify-content: center; padding: 8px 12px 4px;
+    flex-wrap: wrap;
+  }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #7c5f46; }
+  .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+  /* ---- Responsive stage layout ---- */
+  .stage-wrap {
+    width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    padding: 0 8px;
+  }
+  .stage {
+    position: relative; margin: 0 auto;
+    width: 900px; min-height: 480px;
+  }
+
+  /* Columns */
+  .col { position: absolute; top: 0; text-align: center; }
+  .col-label {
+    font-size: 10px; color: #614a39; text-transform: uppercase;
+    letter-spacing: 1.5px; margin-bottom: 8px; white-space: nowrap;
+  }
+
+  .col-incoming   { left: 0;    width: 100px; }
+  .col-preprocess { left: 160px; width: 120px; }
+  .col-pool       { left: 360px; width: 200px; }
+  .col-inference  { left: 620px; width: 120px; }
+  .col-done       { left: 790px; width: 100px; }
+
+  /* Pool visual */
+  .pool-box {
+    border: 2px solid #3e3128; border-radius: 12px; padding: 12px 10px;
+    background: #1c1917; margin-top: 4px; min-height: 140px;
+    display: flex; flex-direction: column; gap: 10px; align-items: center;
+  }
+  .pool-slot {
+    width: 150px; height: 50px; border-radius: 8px;
+    border: 2px dashed #3e3128; display: flex; align-items: center; justify-content: center;
+    font-size: 10px; color: #614a39; transition: all .3s;
+  }
+  .pool-slot.occupied {
+    border-style: solid; border-color: #ffb224;
+    background: rgba(255, 178, 36, .08);
+  }
+  .pool-slot.occupied .slot-label { color: #f1a10d; font-weight: 600; }
+  .pool-slot .slot-label { transition: color .3s; }
+
+  /* Request tokens */
+  .req {
+    position: absolute; width: 40px; height: 40px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: #12110f;
+    box-shadow: 0 2px 12px rgba(0,0,0,.5);
+    z-index: 10; pointer-events: none;
+  }
+
+  /* Wait queue */
+  .wait-queue {
+    margin-top: 10px; padding: 5px 10px; border-radius: 6px;
+    background: rgba(229, 72, 77, .08); border: 1px solid #3e3128;
+    font-size: 10px; color: #ff6369; min-height: 22px;
+    transition: opacity .3s;
+  }
+
+  /* Log */
+  .log-panel { max-width: 900px; margin: 14px auto; padding: 0 16px; }
+  .log-panel h3 {
+    font-size: 10px; color: #614a39; text-transform: uppercase;
+    letter-spacing: 1.5px; margin-bottom: 5px;
+  }
+  .log-box {
+    background: #1c1917; border: 1px solid #28211d; border-radius: 10px;
+    padding: 10px 14px; height: 130px; overflow-y: auto;
+    font-size: 10px; line-height: 1.8;
+  }
+  .log-box span.ts   { color: #4d3c2f; }
+  .log-box span.ev   { color: #b88c67; }
+  .log-box span.warn { color: #f1a10d; }
+  .log-box span.ok   { color: #63c174; }
+  .log-box span.err  { color: #ff6369; }
+
+  /* ---- Mobile: vertical stacked layout ---- */
+  @media (max-width: 720px) {
+    header h1 { font-size: 14px; }
+    .controls { gap: 6px; }
+    .controls button { padding: 7px 10px; font-size: 10px; }
+
+    .stage { width: 100%; min-height: 700px; }
+    .col {
+      left: 50% !important; transform: translateX(-50%);
+      width: 200px !important;
+    }
+    .col-incoming   { top: 0 !important; }
+    .col-preprocess { top: 100px !important; }
+    .col-pool       { top: 200px !important; width: 220px !important; }
+    .col-inference  { top: 420px !important; }
+    .col-done       { top: 520px !important; }
+
+    .log-panel { padding: 0 10px; }
+    .log-box { height: 110px; font-size: 9px; }
+    .legend { gap: 10px; }
+    .legend-item { font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Engine Pool Concurrency  —  2 Slots, intra=2 inter=2</h1>
+  <p>How HTTP requests flow through preprocessing, borrow engines, and fan-out fallback strategies</p>
+</header>
+
+<div class="controls">
+  <button onclick="runScenario('single')">Single Request (fast path)</button>
+  <button onclick="runScenario('fanout')">Single Request (fan-out)</button>
+  <button onclick="runScenario('concurrent')">3 Concurrent Requests</button>
+  <button onclick="runScenario('burst')">Burst — 5 Requests</button>
+  <button onclick="resetAll()">Reset</button>
+</div>
+
+<div class="legend">
+  <div class="legend-item"><div class="legend-dot" style="background:#46a758"></div> Preprocessing (no engine)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ffb224"></div> Holding engine slot</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#63c174"></div> Done / released</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#e5484d"></div> Waiting for engine</div>
+</div>
+
+<div class="stage-wrap">
+<div class="stage" id="stage">
+  <div class="col col-incoming">
+    <div class="col-label">Incoming</div>
+  </div>
+  <div class="col col-preprocess">
+    <div class="col-label">Preprocess</div>
+  </div>
+  <div class="col col-pool">
+    <div class="col-label">Engine Pool (budget=2)</div>
+    <div class="pool-box" id="pool-box">
+      <div class="pool-slot" id="slot-0"><span class="slot-label">Slot 0 — idle</span></div>
+      <div class="pool-slot" id="slot-1"><span class="slot-label">Slot 1 — idle</span></div>
+    </div>
+    <div class="wait-queue" id="wait-queue" style="opacity:0">queue: waiting...</div>
+  </div>
+  <div class="col col-inference">
+    <div class="col-label">ONNX Run</div>
+  </div>
+  <div class="col col-done">
+    <div class="col-label">Result</div>
+  </div>
+</div>
+</div>
+
+<div class="log-panel">
+  <h3>Event Log</h3>
+  <div class="log-box" id="log-box"></div>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+//  Anim — tiny promise-based animation library
+// ---------------------------------------------------------------------------
+const Anim = (() => {
+  const active = new Set();
+  let raf = null;
+
+  function tick(now) {
+    for (const a of active) {
+      const t = Math.min((now - a.start) / a.dur, 1);
+      const e = ease(t);
+      a.step(e);
+      if (t >= 1) { active.delete(a); a.resolve(); }
+    }
+    if (active.size) raf = requestAnimationFrame(tick);
+    else raf = null;
+  }
+
+  // ease-in-out quad
+  function ease(t) { return t < .5 ? 2*t*t : -1+(4-2*t)*t; }
+
+  // Tween numeric props on el.style. Keys: x->left, y->top, opacity, scale->transform.
+  function animate(el, from, to, dur) {
+    return new Promise(resolve => {
+      const a = {
+        start: performance.now(), dur,
+        step(e) {
+          for (const k in from) {
+            const v = from[k] + (to[k] - from[k]) * e;
+            if (k === 'x') el.style.left = v + 'px';
+            else if (k === 'y') el.style.top = v + 'px';
+            else if (k === 'opacity') el.style.opacity = v;
+            else if (k === 'scale') el.style.transform = `scale(${v})`;
+          }
+        },
+        resolve
+      };
+      active.add(a);
+      if (!raf) raf = requestAnimationFrame(tick);
+    });
+  }
+
+  function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function parallel(...ps) { return Promise.all(ps); }
+  function stagger(items, interval, fn) {
+    return Promise.all(items.map((item, i) =>
+      delay(i * interval).then(() => fn(item, i))
+    ));
+  }
+
+  return { animate, delay, parallel, stagger };
+})();
+
+
+// ---------------------------------------------------------------------------
+//  Layout — compute column X positions from DOM (responsive)
+// ---------------------------------------------------------------------------
+function getLayout() {
+  const mobile = window.innerWidth <= 720;
+  if (mobile) {
+    const cx = window.innerWidth / 2 - 20;
+    return {
+      mobile: true,
+      incoming: { x: cx, y: 30 },
+      preprocess: { x: cx, y: 130 },
+      pool: { x: cx, y: 310 },
+      inference: { x: cx, y: 450 },
+      done: { x: cx, y: 550 },
+      yBase: 0, ySpacing: 0,
+    };
+  }
+  return {
+    mobile: false,
+    incoming:   { x: 30,  y: null },
+    preprocess: { x: 195, y: null },
+    pool:       { x: 430, y: null },
+    inference:  { x: 660, y: null },
+    done:       { x: 820, y: null },
+    yBase: 50,
+    ySpacing: 1,
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Stage helpers
+// ---------------------------------------------------------------------------
+const stage  = document.getElementById('stage');
+const logBox = document.getElementById('log-box');
+const slots  = [document.getElementById('slot-0'), document.getElementById('slot-1')];
+const waitQ  = document.getElementById('wait-queue');
+const pool   = [false, false];
+let reqCounter = 0;
+let tokens = [];
+
+// Radix brown/amber token colors — distinct but cohesive
+const COLORS = ['#ad7f58','#b88c67','#7c5f46','#dbb594','#f1a10d','#946a48','#c49a6c','#8a6840'];
+
+function log(cls, msg) {
+  const t = new Date().toLocaleTimeString('en',{hour12:false});
+  logBox.innerHTML += `<div><span class="ts">${t}</span> <span class="${cls}">${msg}</span></div>`;
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+function makeToken(label, color, yOffset) {
+  const el = document.createElement('div');
+  el.className = 'req';
+  el.style.background = color;
+  el.style.left = '-50px';
+  el.style.top  = '0px';
+  el.style.opacity = '0';
+  el.textContent = label;
+  stage.appendChild(el);
+  tokens.push(el);
+  return el;
+}
+
+function setSlot(idx, label, occupied) {
+  pool[idx] = occupied;
+  const s = slots[idx];
+  if (occupied) {
+    s.classList.add('occupied');
+    s.querySelector('.slot-label').textContent = `Slot ${idx} — ${label}`;
+  } else {
+    s.classList.remove('occupied');
+    s.querySelector('.slot-label').textContent = `Slot ${idx} — idle`;
+  }
+}
+
+function acquireSlot(label) {
+  for (let i = 0; i < 2; i++) {
+    if (!pool[i]) { setSlot(i, label, true); return i; }
+  }
+  return -1;
+}
+function releaseSlot(idx) { setSlot(idx, '', false); }
+
+function showWait(n) { waitQ.style.opacity = 1; waitQ.textContent = `queue: ${n} waiting for engine...`; }
+function hideWait()  { waitQ.style.opacity = 0; }
+
+function resetAll() {
+  tokens.forEach(t => t.remove());
+  tokens = [];
+  reqCounter = 0;
+  pool[0] = pool[1] = false;
+  slots.forEach((s,i) => setSlot(i, '', false));
+  hideWait();
+  logBox.innerHTML = '';
+}
+
+
+// ---------------------------------------------------------------------------
+//  Move helper — abstracts horizontal (desktop) vs vertical (mobile)
+// ---------------------------------------------------------------------------
+function moveTo(el, layout, colName, yRow) {
+  const col = layout[colName];
+  const L = layout;
+  if (L.mobile) {
+    return { x: col.x, y: col.y + (yRow || 0) * 6 };
+  }
+  return { x: col.x, y: L.yBase + (yRow || 0) };
+}
+
+
+// ---------------------------------------------------------------------------
+//  Request lifecycle animation
+// ---------------------------------------------------------------------------
+async function animateRequest(id, color, yRow, { fanout = false, inferMs = 1200, preprocessMs = 600 } = {}) {
+  const L = getLayout();
+  const label = `R${id}`;
+  const el = makeToken(label, color, yRow);
+
+  const startPos = moveTo(el, L, 'incoming', yRow);
+
+  // 1 — appear at incoming
+  log('ev', `${label} arrived`);
+  await Anim.animate(el, { x: -50, y: startPos.y, opacity: 0 },
+                         { x: startPos.x, y: startPos.y, opacity: 1 }, 300);
+
+  // 2 — move to preprocess (radix grass9)
+  el.style.background = '#46a758';
+  log('ev', `${label} preprocessing (no engine needed)`);
+  const ppPos = moveTo(el, L, 'preprocess', yRow);
+  await Anim.animate(el, { x: startPos.x, y: startPos.y },
+                         { x: ppPos.x, y: ppPos.y }, 400);
+  await Anim.delay(preprocessMs);
+
+  // 3 — acquire engine
+  let slotIdx = acquireSlot(label);
+  if (slotIdx === -1) {
+    el.style.background = '#e5484d'; // radix red9
+    log('warn', `${label} waiting — both engine slots occupied`);
+    showWait(1);
+    while (slotIdx === -1) {
+      await Anim.delay(200);
+      slotIdx = acquireSlot(label);
+    }
+    hideWait();
+    log('ok', `${label} acquired slot ${slotIdx}`);
+  } else {
+    log('ok', `${label} acquired slot ${slotIdx}`);
+  }
+
+  el.style.background = '#ffb224'; // radix amber9
+  const poolPos = moveTo(el, L, 'pool', yRow);
+  await Anim.animate(el, { x: ppPos.x, y: ppPos.y },
+                         { x: poolPos.x, y: poolPos.y }, 350);
+
+  // 4 — inference
+  log('ev', `${label} ONNX inference on slot ${slotIdx} (intra=2, inter=2)`);
+  const infPos = moveTo(el, L, 'inference', yRow);
+  await Anim.animate(el, { x: poolPos.x, y: poolPos.y },
+                         { x: infPos.x, y: infPos.y }, 350);
+  await Anim.delay(inferMs);
+
+  if (fanout) {
+    log('warn', `${label} primary incomplete — releasing slot ${slotIdx}, fanning out`);
+    releaseSlot(slotIdx);
+
+    const strategies = ['clahe', 'thresh', 'orig'];
+    const subs = strategies.map((s, i) => {
+      const sub = makeToken('', color, 0);
+      sub.style.width = '28px'; sub.style.height = '28px'; sub.style.fontSize = '9px';
+      sub.textContent = s;
+      sub.style.opacity = '0';
+      const subPos = moveTo(sub, L, 'preprocess', yRow + 48 + i * 26);
+      sub.style.left = subPos.x + 'px';
+      sub.style.top  = subPos.y + 'px';
+      return { el: sub, name: s, startPos: subPos };
+    });
+
+    log('ev', `${label} fan-out: ${strategies.length} fallback strategies`);
+
+    let found = false;
+    const fanoutTasks = subs.map((s, i) => (async () => {
+      await Anim.animate(s.el, { opacity: 0 }, { opacity: 1 }, 150);
+      await Anim.delay(i * 250);
+
+      let si = acquireSlot(`${label}/${s.name}`);
+      if (si === -1) {
+        s.el.style.background = '#e5484d';
+        log('warn', `${label}/${s.name} waiting for engine slot`);
+        showWait(1);
+        while (si === -1) {
+          await Anim.delay(300);
+          si = acquireSlot(`${label}/${s.name}`);
+        }
+        hideWait();
+      }
+      s.el.style.background = '#ffb224';
+      log('ev', `${label}/${s.name} acquired slot ${si}`);
+      const subInfPos = moveTo(s.el, L, 'inference', yRow + 48 + i * 26);
+      await Anim.animate(s.el, { x: s.startPos.x, y: s.startPos.y },
+                               { x: subInfPos.x, y: subInfPos.y }, 500);
+      await Anim.delay(800 + i * 300);
+
+      releaseSlot(si);
+
+      if (!found && i === 1) {
+        found = true;
+        s.el.style.background = '#63c174'; // radix grass11
+        log('ok', `${label}/${s.name} complete result — cancelling others`);
+        const subDonePos = moveTo(s.el, L, 'done', yRow + 48 + i * 26);
+        await Anim.animate(s.el, { x: subInfPos.x, y: subInfPos.y },
+                                 { x: subDonePos.x, y: subDonePos.y }, 350);
+      } else {
+        s.el.style.background = '#322922'; // radix brown4 — dimmed
+        if (found) log('ev', `${label}/${s.name} cancelled`);
+        await Anim.animate(s.el, { opacity: 1 }, { opacity: .2 }, 400);
+      }
+    })());
+
+    await Promise.all(fanoutTasks);
+
+    el.style.background = '#63c174';
+    log('ok', `${label} result returned from fan-out winner`);
+    const donePos = moveTo(el, L, 'done', yRow);
+    await Anim.animate(el, { x: infPos.x, y: infPos.y },
+                           { x: donePos.x, y: donePos.y }, 350);
+    await Anim.animate(el, { opacity: 1 }, { opacity: .3 }, 600);
+    return;
+  }
+
+  // 5 — primary succeeded
+  releaseSlot(slotIdx);
+  el.style.background = '#63c174';
+  log('ok', `${label} primary complete — slot ${slotIdx} released`);
+  const donePos = moveTo(el, L, 'done', yRow);
+  await Anim.animate(el, { x: infPos.x, y: infPos.y },
+                         { x: donePos.x, y: donePos.y }, 350);
+  await Anim.animate(el, { opacity: 1 }, { opacity: .3 }, 600);
+}
+
+
+// ---------------------------------------------------------------------------
+//  Scenarios
+// ---------------------------------------------------------------------------
+async function runScenario(name) {
+  resetAll();
+  await Anim.delay(200);
+
+  if (name === 'single') {
+    log('ev', '--- Scenario: single request, fast path (primary succeeds) ---');
+    await animateRequest(++reqCounter, COLORS[0], 0);
+    log('ok', '--- Done ---');
+  }
+
+  else if (name === 'fanout') {
+    log('ev', '--- Scenario: single request, fan-out (primary fails) ---');
+    await animateRequest(++reqCounter, COLORS[1], 0, { fanout: true });
+    log('ok', '--- Done ---');
+  }
+
+  else if (name === 'concurrent') {
+    log('ev', '--- Scenario: 3 concurrent requests (2 slots, 1 must wait) ---');
+    const ids = [++reqCounter, ++reqCounter, ++reqCounter];
+    await Promise.all([
+      animateRequest(ids[0], COLORS[0], 0,   { inferMs: 1600 }),
+      Anim.delay(200).then(() => animateRequest(ids[1], COLORS[1], 56,  { inferMs: 1400 })),
+      Anim.delay(500).then(() => animateRequest(ids[2], COLORS[2], 112, { inferMs: 1200 })),
+    ]);
+    log('ok', '--- Done: R3 had to wait until a slot freed up ---');
+  }
+
+  else if (name === 'burst') {
+    log('ev', '--- Scenario: burst of 5 requests hitting 2 engine slots ---');
+    const ids = Array.from({length:5}, () => ++reqCounter);
+    await Promise.all(ids.map((id, i) =>
+      Anim.delay(i * 300).then(() =>
+        animateRequest(id, COLORS[i % COLORS.length], i * 50, { inferMs: 1000 + i * 200 })
+      )
+    ));
+    log('ok', '--- Done: pool serialized excess requests, no oversubscription ---');
+  }
+}
+</script>
+
+</body>
+</html>

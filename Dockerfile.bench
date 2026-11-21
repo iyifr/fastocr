@@ -1,0 +1,60 @@
+# Dockerfile.bench — benchmark/perf-test image (NOT for deployment).
+#
+# Mirrors the production runtime (same gocv/opencv base + ONNX Runtime + TBB
+# wiring) but keeps the Go toolchain so the OCR benchmark suite can run inside
+# Linux. The repo (source + models + testdata) is mounted at runtime, so this
+# image stays small and rebuilds are unnecessary when code or models change.
+#
+# Build (arch auto-detected; arm64 on Apple Silicon, amd64 on x86):
+#   docker build -f Dockerfile.bench -t ssp-scan-bench .
+#
+# Run the full suite (pure-Go stages + model-gated inference):
+#   docker run --rm -v "$PWD":/src -w /src ssp-scan-bench
+#
+# Run a subset, e.g. just tensor packing fast-vs-slow:
+#   docker run --rm -v "$PWD":/src -w /src ssp-scan-bench \
+#     go test -run='^$' -bench='MatToDetInput|MatToRecInput' -benchmem ./internal/ocr/
+#
+# CPU profile a stage:
+#   docker run --rm -v "$PWD":/src -w /src ssp-scan-bench \
+#     go test -run='^$' -bench=MatToDetInput -cpuprofile=/src/det.prof ./internal/ocr/
+
+FROM gocv/opencv:4.13.0
+
+ARG TARGETARCH
+ARG ORT_VERSION=1.20.0
+
+RUN echo '/usr/local/lib' > /etc/ld.so.conf.d/opencv-local.conf && ldconfig
+
+# ONNX Runtime shared library (arch-aware), matching the production Dockerfile so
+# the model-gated inference benchmarks run against the same runtime.
+RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) ort_arch="x64" ;; \
+      arm64) ort_arch="aarch64" ;; \
+      *) echo "unsupported ONNX Runtime architecture: ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
+    esac \
+    && tmp="$(mktemp -d)" \
+    && curl -fsSL -L --retry 3 \
+      -o "$tmp/onnxruntime.tgz" \
+      "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-${ort_arch}-${ORT_VERSION}.tgz" \
+    && tar -xzf "$tmp/onnxruntime.tgz" -C "$tmp" \
+    && cp -a "$tmp"/onnxruntime-linux-"$ort_arch"-"${ORT_VERSION}"/lib/libonnxruntime.so* /usr/local/lib/ \
+    && rm -rf "$tmp" \
+    && ldconfig
+
+ENV LD_LIBRARY_PATH=/usr/local/lib
+ENV ORT_LIB_PATH=/usr/local/lib/libonnxruntime.so
+ENV CGO_ENABLED=1
+ENV CGO_LDFLAGS="-L/usr/local/lib -ltbb"
+# Model-gated benchmarks read this; points at the mounted repo's models tree.
+ENV BENCH_MODELS_DIR=/src/models
+
+WORKDIR /src
+
+# Pre-warm the module cache (cached as long as go.mod/go.sum are unchanged) so
+# repeated runs against the mounted repo don't re-download dependencies.
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Default: full benchmark suite. Override the command for subsets/profiles.
+CMD ["go", "test", "-run=^$", "-bench=.", "-benchmem", "./internal/ocr/"]

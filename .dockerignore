@@ -1,0 +1,10 @@
+# Models are committed as bundled/ocr-models.tar.gz; raw tree stays local.
+models/
+
+testdata/
+
+# Build artifacts / local cruft
+ssp-scan-go
+*.exe
+*.log
+.git

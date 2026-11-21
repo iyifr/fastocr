@@ -1,0 +1,25 @@
+# ONNX models (download via scripts/download_models.sh)
+models/*.onnx
+models/*.txt
+models/*.dylib
+models/*.so
+models/en_PP-OCR*
+models/ppocrv5/
+models/ppocrv4/
+
+# Docker model bundle — only the tarball is committed; regenerate with package_models.sh
+bundled/*
+!bundled/ocr-models.tar.gz
+
+# Go build artifacts
+ssp-scan-go
+/server
+*.exe
+*.test
+*.prof
+
+# Load-test / benchmark output
+scripts/logs.txt
+.DS_Store
+/main
+/server

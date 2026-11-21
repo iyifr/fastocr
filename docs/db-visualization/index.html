@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Differentiable Binarization · OCR</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif&family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #fffff8;
+    --ink: #111;
+    --muted: #555;
+    --hair: #ccc;
+    --warm: #c0392b;
+    --cool: #1a5276;
+    --card: #f5d033;
+    --card-dark: #e8b800;
+    --fs: clamp(17px, 1.4vw + 14px, 22px);
+    --title: clamp(2rem, 5vw, 3.2rem);
+    --label: clamp(0.85rem, 1.2vw, 1rem);
+    --mono-lg: clamp(1.1rem, 2vw, 1.45rem);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: var(--fs); }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'IBM Plex Serif', Georgia, serif;
+    line-height: 1.4;
+  }
+  .wrap {
+    max-width: min(1060px, 96vw);
+    margin: 0 auto;
+    padding: clamp(1.5rem, 4vw, 2.5rem) clamp(1rem, 3vw, 1.5rem) 3rem;
+  }
+  h1 {
+    font-size: var(--title);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 0.3em;
+  }
+  .hint {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: var(--label);
+    font-weight: 300;
+    color: var(--muted);
+    margin-bottom: 1.25rem;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    border: 0.5px solid var(--hair);
+    background: #f0efea;
+    aspect-ratio: 4 / 3;
+  }
+  #viz {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .caption {
+    margin-top: 0.7rem;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: var(--label);
+    min-height: 1.4em;
+  }
+  .caption em { font-style: normal; color: var(--warm); font-weight: 600; }
+
+  .controls { margin-top: 1.25rem; display: grid; gap: 0.85rem; }
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .steps button {
+    flex: 1 1 auto;
+    min-width: 4rem;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: var(--label);
+    padding: 0.5em 0.35em;
+    border: 0.5px solid var(--hair);
+    background: transparent;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .steps button.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .row { display: flex; align-items: center; gap: 0.85rem; }
+  .play {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: var(--label);
+    font-weight: 600;
+    padding: 0.55em 1.2em;
+    border: none;
+    background: var(--ink);
+    color: var(--paper);
+    cursor: pointer;
+    min-width: 5.5rem;
+  }
+  .scrub { flex: 1; height: 3px; appearance: none; background: var(--hair); }
+  .scrub::-webkit-slider-thumb {
+    appearance: none; width: 15px; height: 15px; border-radius: 50%;
+    background: var(--ink); border: 2px solid var(--paper);
+  }
+  .panel {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    padding: 0.9rem 1rem;
+    border: 0.5px solid var(--hair);
+    font-family: 'IBM Plex Sans', sans-serif;
+  }
+  .panel h3 {
+    font-size: var(--label);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.35rem;
+  }
+  .panel .val { font-family: 'IBM Plex Mono', monospace; font-size: var(--mono-lg); }
+  .tau-row { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.5rem; }
+  .tau-row input { flex: 1; height: 4px; appearance: none; background: linear-gradient(90deg,#ddd,var(--warm)); }
+  .tau-row input::-webkit-slider-thumb {
+    appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--warm);
+  }
+  .crops {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+  }
+  .crop {
+    border: 0.5px solid var(--hair);
+    padding: 0.5rem;
+    cursor: pointer;
+    transition: border-color 0.15s, opacity 0.15s;
+  }
+  .crop.dim { opacity: 0.35; }
+  .crop.on { border-color: var(--warm); border-width: 1.5px; }
+  .crop svg { display: block; width: 100%; height: auto; }
+  .crop .lbl {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: var(--label);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin-top: 0.35rem;
+  }
+  .crop .txt { font-family: 'IBM Plex Mono', monospace; font-size: var(--label); margin-top: 0.15rem; }
+  @media (max-width: 640px) {
+    .panel { grid-template-columns: 1fr; }
+    .crops { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Differentiable Binarization</h1>
+  <p class="hint">Scrub · play · drag τ · hover cells</p>
+
+  <div class="stage">
+    <svg id="viz" viewBox="0 0 800 480" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <filter id="glow"><feGaussianBlur stdDeviation="2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <linearGradient id="probGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#fffff8"/>
+          <stop offset="100%" stop-color="#1a1a1a"/>
+        </linearGradient>
+        <pattern id="mat" width="12" height="12" patternUnits="userSpaceOnUse">
+          <rect width="12" height="12" fill="#2a3d2a"/>
+          <path d="M0 6h12M6 0v12" stroke="#3d523d" stroke-width="0.4"/>
+        </pattern>
+        <clipPath id="cardClip"><rect x="248" y="52" width="304" height="376" rx="14"/></clipPath>
+      </defs>
+
+      <!-- mat background -->
+      <rect width="800" height="480" fill="url(#mat)"/>
+
+      <!-- ── illustrated SIM card (always visible base) ── -->
+      <g id="gCard">
+        <rect x="248" y="52" width="304" height="376" rx="14" fill="var(--card)" stroke="#c9a800" stroke-width="1.5"/>
+        <text x="400" y="92" text-anchor="middle" font-family="IBM Plex Sans,sans-serif" font-weight="700" font-size="22" fill="#111">MTN START PACK</text>
+        <rect x="318" y="108" width="164" height="124" rx="6" fill="#d4af37" stroke="#b8960c" stroke-width="1"/>
+        <g font-family="IBM Plex Mono,monospace" font-size="11" fill="#222">
+          <rect x="268" y="252" width="264" height="22" rx="2" fill="rgba(0,0,0,0.06)" id="zone-serial"/>
+          <text x="272" y="252" font-family="IBM Plex Sans,sans-serif" font-size="9" font-weight="600" fill="#666">SIM Serial</text>
+          <text x="272" y="270" font-size="10.5" letter-spacing="0.5">8923 4010 0051 4636 8580</text>
+          <rect x="268" y="284" width="120" height="18" rx="2" fill="rgba(0,0,0,0.06)" id="zone-puk"/>
+          <text x="272" y="298" font-size="10">PUK: 32884350</text>
+        </g>
+        <g id="barcode">
+          <rect x="278" y="330" width="4" height="36" fill="#111"/><rect x="286" y="330" width="2" height="36" fill="#111"/>
+          <rect x="292" y="330" width="6" height="36" fill="#111"/><rect x="302" y="330" width="2" height="36" fill="#111"/>
+          <rect x="308" y="330" width="4" height="36" fill="#111"/><rect x="316" y="330" width="8" height="36" fill="#111"/>
+          <rect x="328" y="330" width="2" height="36" fill="#111"/><rect x="334" y="330" width="4" height="36" fill="#111"/>
+          <rect x="342" y="330" width="6" height="36" fill="#111"/><rect x="352" y="330" width="2" height="36" fill="#111"/>
+          <rect x="358" y="330" width="4" height="36" fill="#111"/><rect x="366" y="330" width="8" height="36" fill="#111"/>
+          <rect x="378" y="330" width="2" height="36" fill="#111"/><rect x="384" y="330" width="4" height="36" fill="#111"/>
+          <rect x="392" y="330" width="6" height="36" fill="#111"/><rect x="402" y="330" width="2" height="36" fill="#111"/>
+          <rect x="408" y="330" width="4" height="36" fill="#111"/><rect x="416" y="330" width="6" height="36" fill="#111"/>
+          <rect x="426" y="330" width="2" height="36" fill="#111"/><rect x="432" y="330" width="4" height="36" fill="#111"/>
+          <rect x="440" y="330" width="8" height="36" fill="#111"/><rect x="452" y="330" width="2" height="36" fill="#111"/>
+          <rect x="458" y="330" width="4" height="36" fill="#111"/><rect x="466" y="330" width="6" height="36" fill="#111"/>
+          <rect x="476" y="330" width="2" height="36" fill="#111"/><rect x="482" y="330" width="4" height="36" fill="#111"/>
+          <rect x="490" y="330" width="6" height="36" fill="#111"/><rect x="500" y="330" width="2" height="36" fill="#111"/>
+          <rect x="506" y="330" width="4" height="36" fill="#111"/><rect x="514" y="330" width="8" height="36" fill="#111"/>
+          <rect x="526" y="330" width="2" height="36" fill="#111"/>
+        </g>
+        <text x="400" y="392" text-anchor="middle" font-family="IBM Plex Sans,sans-serif" font-size="13" font-weight="600" fill="#333">Nigeria</text>
+      </g>
+
+      <!-- zone labels (show where P is high) -->
+      <g id="gZones" opacity="0" font-family="IBM Plex Sans,sans-serif" font-size="10" font-weight="600">
+        <rect x="268" y="248" width="264" height="26" fill="none" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="536" y="262" fill="#c0392b">serial</text>
+        <rect x="268" y="282" width="120" height="20" fill="none" stroke="#1a5276" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="392" y="296" fill="#1a5276">puk</text>
+        <rect x="268" y="78" width="264" height="22" fill="none" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="536" y="92" fill="#c0392b">header</text>
+        <rect x="274" y="326" width="252" height="44" fill="none" stroke="#1a5276" stroke-width="1.2" stroke-dasharray="4 3"/>
+        <text x="536" y="352" fill="#1a5276">barcode</text>
+      </g>
+      <g id="gHeat" clip-path="url(#cardClip)" opacity="0"></g>
+
+      <!-- binary mask -->
+      <g id="gBin" clip-path="url(#cardClip)" opacity="0"></g>
+
+      <!-- blob regions -->
+      <g id="gBlobs" clip-path="url(#cardClip)" opacity="0"></g>
+
+      <!-- detection boxes -->
+      <g id="gBoxes" opacity="0"></g>
+
+      <!-- unclip animation (dashed inner → solid outer) -->
+      <g id="gUnclip" opacity="0"></g>
+
+      <!-- flying crop arrows -->
+      <g id="gFly" opacity="0"></g>
+
+      <!-- hover probe -->
+      <g id="gProbe" opacity="0" pointer-events="none">
+        <line id="probeH" stroke="#c0392b" stroke-width="0.8" stroke-dasharray="4 3"/>
+        <line id="probeV" stroke="#c0392b" stroke-width="0.8" stroke-dasharray="4 3"/>
+        <circle id="probeDot" r="8" fill="none" stroke="#c0392b" stroke-width="1.5"/>
+        <rect id="probeLabel" x="0" y="0" width="120" height="44" rx="3" fill="#fffff8" stroke="#ccc"/>
+        <text id="probeText" x="8" y="18" font-family="IBM Plex Mono,monospace" font-size="11" fill="#111"></text>
+        <text id="probeText2" x="8" y="34" font-family="IBM Plex Mono,monospace" font-size="10" fill="#c0392b"></text>
+      </g>
+
+      <!-- pipeline strip (top) -->
+      <g id="gPipe" opacity="0" font-family="IBM Plex Sans,sans-serif" font-size="13" font-weight="500">
+        <text x="40" y="30" fill="#555">image</text><text x="130" y="30" fill="#555">→ det →</text>
+        <text x="210" y="30" fill="#c0392b" font-weight="700">DB</text><text x="245" y="30" fill="#555">→ rec → fields</text>
+        <circle id="pipeDot" cx="40" cy="24" r="4" fill="#c0392b" opacity="0"/>
+      </g>
+
+      <!-- linked inset (Tufte) -->
+      <g id="gInset" opacity="0">
+        <rect x="620" y="56" width="160" height="90" fill="#fffff8" stroke="#aaa" stroke-width="0.5"/>
+        <g id="gInsetCells" transform="translate(624,60)"></g>
+        <path id="insetLink" fill="none" stroke="#888" stroke-width="0.8"/>
+        <text x="620" y="158" font-family="IBM Plex Sans,sans-serif" font-size="10" fill="#666">linked zoom · serial band</text>
+      </g>
+
+      <!-- histogram -->
+      <g id="gHist" opacity="0">
+        <rect x="24" y="380" width="150" height="88" fill="#fffff8" stroke="#ccc" stroke-width="0.5"/>
+        <g id="gHistBars" transform="translate(32,388)"></g>
+        <line id="histTau" y1="0" y2="72" stroke="#c0392b" stroke-width="2"/>
+        <text x="24" y="374" font-family="IBM Plex Sans,sans-serif" font-size="11" font-weight="600" fill="#c0392b">τ</text>
+      </g>
+
+      <!-- margin readouts -->
+      <g id="gRead" opacity="0" font-family="IBM Plex Mono,monospace" font-size="12"></g>
+
+      <!-- split divider -->
+      <g id="gSplit" opacity="0">
+        <line id="splitLine" stroke="#c0392b" stroke-width="2"/>
+        <circle id="splitKnob" r="10" fill="#fffff8" stroke="#c0392b" stroke-width="1.5"/>
+        <text id="splitL" font-family="IBM Plex Sans,sans-serif" font-size="11" font-weight="600" fill="#555">P(x,y)</text>
+        <text id="splitR" font-family="IBM Plex Sans,sans-serif" font-size="11" font-weight="600" fill="#555">P &gt; τ</text>
+      </g>
+    </svg>
+  </div>
+
+  <p class="caption" id="caption"><em>photo</em> — illustrated capture</p>
+
+  <div class="controls">
+    <div class="steps" id="steps"></div>
+    <div class="row">
+      <button class="play" id="play">▶ Play</button>
+      <input type="range" class="scrub" id="scrub" min="0" max="1000" value="0">
+    </div>
+    <div class="panel">
+      <div>
+        <h3>Cause</h3>
+        <div class="val" id="cause">τ = 0.28</div>
+        <div class="tau-row">
+          <label for="tau">τ</label>
+          <input type="range" id="tau" min="8" max="60" value="28">
+          <output id="tauOut">0.28</output>
+        </div>
+      </div>
+      <div>
+        <h3>Effect</h3>
+        <div class="val" id="effect">0 boxes</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="crops" id="crops"></div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 800, H = 480;
+  const CARD = { x: 248, y: 52, w: 304, h: 376 };
+  const GW = 38, GH = 47; // heatmap grid cells
+
+  const STEPS = [
+    { k: 'pipe',  label: 'OCR',    cap: '<em>pipeline</em> — image → det → DB → rec' },
+    { k: 'photo', label: 'photo',  cap: '<em>photo</em> — mobile capture (illustrated)' },
+    { k: 'heat',  label: 'P(x,y)', cap: '<em>P(x,y)</em> — every cell holds stroke probability' },
+    { k: 'tau',   label: 'τ',      cap: '<em>τ</em> — threshold: ink vs ground' },
+    { k: 'blob',  label: 'blobs',  cap: '<em>blobs</em> — flood-fill connected regions' },
+    { k: 'box',   label: 'unclip', cap: '<em>unclip</em> — expand tight box, filter by mean P' },
+    { k: 'crop',  label: 'crops',  cap: '<em>crops</em> — warp each box to recognizer' },
+    { k: 'text',  label: 'text',   cap: '<em>text</em> — CTC decode → fields' },
+  ];
+  const STEP_T = [0, 0.11, 0.25, 0.39, 0.53, 0.67, 0.81, 0.94];
+
+  const FIELDS = [
+    { id: 'header', label: 'header', text: 'MTN START PACK',
+      zone: { x: 0.08, y: 0.08, w: 0.84, h: 0.08 },
+      rect: { x: 268, y: 72, w: 264, h: 26 } },
+    { id: 'serial', label: 'serial', text: '89234010005146368580',
+      zone: { x: 0.07, y: 0.53, w: 0.86, h: 0.06 },
+      rect: { x: 268, y: 246, w: 264, h: 28 } },
+    { id: 'puk', label: 'puk', text: '32884350',
+      zone: { x: 0.07, y: 0.62, w: 0.38, h: 0.05 },
+      rect: { x: 268, y: 280, w: 130, h: 22 } },
+    { id: 'barcode', label: 'barcode', text: '05146368580',
+      zone: { x: 0.10, y: 0.74, w: 0.80, h: 0.10 },
+      rect: { x: 274, y: 324, w: 252, h: 46 } },
+  ];
+
+  const smooth = t => t * t * (3 - 2 * t);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const $ = id => document.getElementById(id);
+
+  function heatColor(p) {
+    // ink probability: yellow card → dark stroke
+    return `rgb(${Math.round(lerp(250, 15, p))},${Math.round(lerp(215, 15, p))},${Math.round(lerp(60, 15, p))})`;
+  }
+
+  let tau = 0.28, boxTh = 0.55, unclip = 1.5;
+  let phase = 0, playing = false, lastT = performance.now();
+  let suppressScrub = false, splitX = 0.5, hiCrop = -1;
+  let probGrid = null, blobGrid = null, lastTau = -1;
+  let forcedStep = -1; // when user clicks a chapter button
+
+  // ── Build probability field (analytic, tied to illustration zones) ──
+  function buildGrid() {
+    const g = new Float32Array(GW * GH);
+    // deterministic noise
+    let seed = 42;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let j = 0; j < GH; j++) {
+      for (let i = 0; i < GW; i++) {
+        const nx = (i + 0.5) / GW, ny = (j + 0.5) / GH;
+        let p = 0.05 + rnd() * 0.04;
+        for (const f of FIELDS) {
+          const z = f.zone;
+          if (nx >= z.x && nx <= z.x + z.w && ny >= z.y && ny <= z.y + z.h) {
+            const cx = z.x + z.w / 2, cy = z.y + z.h / 2;
+            const d = Math.hypot(nx - cx, ny - cy);
+            p = Math.max(p, 0.78 + 0.18 * (1 - d * 2.5) + (rnd() - 0.5) * 0.06);
+          }
+        }
+        if (nx > 0.22 && nx < 0.76 && ny > 0.15 && ny < 0.47) p = Math.max(p, 0.22);
+        g[j * GW + i] = Math.min(1, Math.max(0, p));
+      }
+    }
+    return g;
+  }
+
+  function cellRect(i, j) {
+    const cw = CARD.w / GW, ch = CARD.h / GH;
+    return { x: CARD.x + i * cw, y: CARD.y + j * ch, w: cw + 0.5, h: ch + 0.5 };
+  }
+
+  function dbProcess() {
+    const bitmap = new Uint8Array(GW * GH);
+    for (let k = 0; k < probGrid.length; k++) bitmap[k] = probGrid[k] > tau ? 1 : 0;
+
+    const visited = new Uint8Array(GW * GH);
+    const blobMap = new Int16Array(GW * GH).fill(-1);
+    const blobs = [];
+    let bid = 0;
+
+    for (let j = 0; j < GH; j++) {
+      for (let i = 0; i < GW; i++) {
+        const idx = j * GW + i;
+        if (!bitmap[idx] || visited[idx]) continue;
+        const px = [[i, j]];
+        visited[idx] = 1;
+        blobMap[idx] = bid;
+        for (let q = 0; q < px.length; q++) {
+          const [ci, cj] = px[q];
+          for (const [di, dj] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]) {
+            const ni = ci + di, nj = cj + dj;
+            if (ni < 0 || nj < 0 || ni >= GW || nj >= GH) continue;
+            const ni2 = nj * GW + ni;
+            if (bitmap[ni2] && !visited[ni2]) { visited[ni2] = 1; blobMap[ni2] = bid; px.push([ni, nj]); }
+          }
+        }
+        if (px.length >= 2) { blobs.push({ id: bid, px }); bid++; }
+        else px.forEach(([pi, pj]) => blobMap[pj * GW + pi] = -1);
+      }
+    }
+
+    const boxes = [];
+    for (const b of blobs) {
+      let minI = 99, maxI = 0, minJ = 99, maxJ = 0, sum = 0;
+      for (const [i, j] of b.px) {
+        minI = Math.min(minI, i); maxI = Math.max(maxI, i);
+        minJ = Math.min(minJ, j); maxJ = Math.max(maxJ, j);
+        sum += probGrid[j * GW + i];
+      }
+      const mean = sum / b.px.length;
+      const bw = maxI - minI + 1, bh = maxJ - minJ + 1;
+      const dist = (bw * bh * unclip) / (2 * (bw + bh));
+      const r = cellRect(minI, minJ);
+      const cw = CARD.w / GW, ch = CARD.h / GH;
+      boxes.push({
+        tight: { x: r.x, y: r.y, w: bw * cw, h: bh * ch },
+        loose: {
+          x: CARD.x + (minI - dist) * cw, y: CARD.y + (minJ - dist) * ch,
+          w: (bw + 2 * dist) * cw, h: (bh + 2 * dist) * ch,
+        },
+        mean, kept: mean >= boxTh, blob: b.id,
+      });
+    }
+    boxes.sort((a, b) => a.tight.y - b.tight.y);
+    blobGrid = blobMap;
+    return { bitmap, blobs, boxes };
+  }
+
+  // ── Build static SVG layers once ──
+  function buildHeatLayer() {
+    const g = $('gHeat');
+    g.innerHTML = '';
+    for (let j = 0; j < GH; j++) {
+      for (let i = 0; i < GW; i++) {
+        const p = probGrid[j * GW + i];
+        const r = cellRect(i, j);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', r.x); rect.setAttribute('y', r.y);
+        rect.setAttribute('width', r.w); rect.setAttribute('height', r.h);
+        rect.setAttribute('fill', heatColor(p));
+        rect.setAttribute('opacity', String(0.35 + p * 0.62));
+        rect.setAttribute('stroke', p > 0.5 ? 'rgba(0,0,0,0.15)' : 'none');
+        rect.setAttribute('stroke-width', '0.3');
+        rect.dataset.i = i; rect.dataset.j = j; rect.dataset.p = p.toFixed(3);
+        rect.style.cursor = 'crosshair';
+        rect.addEventListener('mouseenter', onCellHover);
+        rect.addEventListener('mousemove', onCellHover);
+        rect.addEventListener('mouseleave', () => { $('gProbe').setAttribute('opacity', '0'); });
+        g.appendChild(rect);
+      }
+    }
+  }
+
+  function buildBinLayer(db) {
+    const g = $('gBin');
+    g.innerHTML = '';
+    for (let j = 0; j < GH; j++) {
+      for (let i = 0; i < GW; i++) {
+        if (!db.bitmap[j * GW + i]) continue;
+        const r = cellRect(i, j);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', r.x); rect.setAttribute('y', r.y);
+        rect.setAttribute('width', r.w); rect.setAttribute('height', r.h);
+        rect.setAttribute('fill', '#111');
+        g.appendChild(rect);
+      }
+    }
+  }
+
+  function buildBlobLayer(db) {
+    const g = $('gBlobs');
+    g.innerHTML = '';
+    const hues = [210, 30, 280, 150, 0, 60];
+    db.blobs.forEach((b, i) => {
+      const d = b.px.map(([pi, pj], k) => {
+        const r = cellRect(pi, pj);
+        return `${k ? 'L' : 'M'}${r.x + r.w/2} ${r.y + r.h/2}`;
+      }).join(' ');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', `hsl(${hues[i % hues.length]},55%,42%)`);
+      path.setAttribute('stroke-width', '3');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('opacity', '0.7');
+      g.appendChild(path);
+      // filled overlay
+      b.px.forEach(([pi, pj]) => {
+        const r = cellRect(pi, pj);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', r.x); rect.setAttribute('y', r.y);
+        rect.setAttribute('width', r.w); rect.setAttribute('height', r.h);
+        rect.setAttribute('fill', `hsla(${hues[i % hues.length]},50%,45%,0.25)`);
+        g.appendChild(rect);
+      });
+    });
+  }
+
+  function fieldBox(f) {
+    const pad = 4;
+    return {
+      loose: { x: f.rect.x - pad, y: f.rect.y - pad, w: f.rect.w + pad * 2, h: f.rect.h + pad * 2 },
+      tight: { ...f.rect },
+    };
+  }
+
+  function buildFieldBoxesLayer(opacity) {
+    const g = $('gBoxes');
+    g.innerHTML = '';
+    FIELDS.forEach((f, i) => {
+      const b = fieldBox(f);
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', b.loose.x); rect.setAttribute('y', b.loose.y);
+      rect.setAttribute('width', b.loose.w); rect.setAttribute('height', b.loose.h);
+      rect.setAttribute('fill', 'none');
+      rect.setAttribute('stroke', hiCrop === i ? '#c0392b' : '#111');
+      rect.setAttribute('stroke-width', hiCrop === i ? '2.5' : '1.8');
+      rect.setAttribute('data-i', i);
+      g.appendChild(rect);
+    });
+    g.setAttribute('opacity', String(opacity));
+  }
+
+  function buildUnclipLayer(db) {
+    const g = $('gUnclip');
+    g.innerHTML = '';
+    db.boxes.filter(b => b.kept).forEach(b => {
+      const inner = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      inner.setAttribute('x', b.tight.x); inner.setAttribute('y', b.tight.y);
+      inner.setAttribute('width', b.tight.w); inner.setAttribute('height', b.tight.h);
+      inner.setAttribute('fill', 'none');
+      inner.setAttribute('stroke', '#1a5276');
+      inner.setAttribute('stroke-width', '1.2');
+      inner.setAttribute('stroke-dasharray', '5 4');
+      g.appendChild(inner);
+      const outer = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      outer.setAttribute('x', b.loose.x); outer.setAttribute('y', b.loose.y);
+      outer.setAttribute('width', b.loose.w); outer.setAttribute('height', b.loose.h);
+      outer.setAttribute('fill', 'none');
+      outer.setAttribute('stroke', '#111');
+      outer.setAttribute('stroke-width', '2');
+      g.appendChild(outer);
+      // animated expand
+      const anim = document.createElementNS('http://www.w3.org/2000/svg', 'animate');
+      anim.setAttribute('attributeName', 'stroke-dashoffset');
+      anim.setAttribute('from', '40'); anim.setAttribute('to', '0');
+      anim.setAttribute('dur', '1.2s'); anim.setAttribute('repeatCount', 'indefinite');
+      outer.appendChild(anim);
+      outer.setAttribute('stroke-dasharray', '6 4');
+    });
+  }
+
+  function buildHist() {
+    const bins = 20;
+    const hist = new Array(bins).fill(0);
+    probGrid.forEach(p => { hist[Math.min(bins-1, (p*bins)|0)]++; });
+    const max = Math.max(...hist);
+    const g = $('gHistBars');
+    g.innerHTML = '';
+    hist.forEach((v, i) => {
+      const h = (v / max) * 72;
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', i * 6.5); r.setAttribute('y', 72 - h);
+      r.setAttribute('width', 5.5); r.setAttribute('height', h);
+      r.setAttribute('fill', (i / bins) >= tau ? 'rgba(192,57,43,0.45)' : 'rgba(0,0,0,0.12)');
+      g.appendChild(r);
+    });
+    $('histTau').setAttribute('x1', tau * 130);
+    $('histTau').setAttribute('x2', tau * 130);
+  }
+
+  function buildInset() {
+    const g = $('gInsetCells');
+    g.innerHTML = '';
+    const j0 = (GH * 0.52)|0, j1 = (GH * 0.60)|0;
+    const i0 = 2, i1 = GW - 2;
+    const sc = 152 / ((i1 - i0) * (CARD.w / GW));
+    for (let j = j0; j < j1; j++) {
+      for (let i = i0; i < i1; i++) {
+        const p = probGrid[j * GW + i];
+        const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        const cw = CARD.w / GW;
+        r.setAttribute('x', (i - i0) * cw * sc);
+        r.setAttribute('y', (j - j0) * (CARD.h / GH) * sc);
+        r.setAttribute('width', cw * sc + 0.5);
+        r.setAttribute('height', (CARD.h / GH) * sc + 0.5);
+        const v = Math.round(255 * (1 - p));
+        r.setAttribute('fill', `rgb(${v},${v},${v})`);
+        g.appendChild(r);
+      }
+    }
+    const band = cellRect(i0, j0);
+    $('insetLink').setAttribute('d',
+      `M${band.x + band.w * (i1-i0)} ${band.y + band.h/2} L620 ${101}`);
+  }
+
+  function buildReadouts(opacity) {
+    const g = $('gRead');
+    g.innerHTML = '';
+    if (opacity < 0.05) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    FIELDS.forEach((f, i) => {
+      const b = fieldBox(f);
+      const mx = b.loose.x + b.loose.w / 2;
+      const my = b.loose.y + b.loose.h / 2;
+      const tx = 618;
+      const ty = 168 + i * 56;
+
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', `M${mx} ${my} Q${(mx + tx) / 2} ${my - 28} ${tx - 6} ${ty}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', hiCrop === i ? '#c0392b' : '#666');
+      path.setAttribute('stroke-width', hiCrop === i ? '1.4' : '0.8');
+      path.setAttribute('opacity', String(opacity * 0.75));
+      g.appendChild(path);
+
+      // label
+      const lbl = document.createElementNS(ns, 'text');
+      lbl.setAttribute('x', tx); lbl.setAttribute('y', ty - 10);
+      lbl.setAttribute('font-family', 'IBM Plex Sans,sans-serif');
+      lbl.setAttribute('font-size', '10'); lbl.setAttribute('font-weight', '600');
+      lbl.setAttribute('fill', hiCrop === i ? '#c0392b' : '#888');
+      lbl.setAttribute('opacity', String(opacity));
+      lbl.textContent = f.label;
+      g.appendChild(lbl);
+
+      // decoded value
+      const text = document.createElementNS(ns, 'text');
+      text.setAttribute('x', tx); text.setAttribute('y', ty + 6);
+      text.setAttribute('font-family', 'IBM Plex Mono,monospace');
+      text.setAttribute('font-size', '12');
+      text.setAttribute('fill', hiCrop === i ? '#c0392b' : '#111');
+      text.setAttribute('opacity', String(opacity));
+      text.textContent = f.text;
+      g.appendChild(text);
+    });
+  }
+
+  function buildCropsUI() {
+    const el = $('crops');
+    el.innerHTML = '';
+    FIELDS.forEach((f, i) => {
+      const div = document.createElement('div');
+      div.className = 'crop' + (hiCrop === i ? ' on' : hiCrop >= 0 ? ' dim' : '');
+      div.innerHTML = `<svg viewBox="0 0 200 36" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="36" fill="#f5d033"/>
+        <text x="6" y="22" font-family="IBM Plex Mono,monospace" font-size="9" fill="#111">${f.text.slice(0, 24)}</text>
+      </svg><div class="lbl">${f.label}</div><div class="txt">${f.text}</div>`;
+      div.onmouseenter = () => { hiCrop = i; render(); };
+      div.onmouseleave = () => { hiCrop = -1; render(); };
+      div.onclick = () => goToStep(7); // jump to text chapter
+      el.appendChild(div);
+    });
+  }
+
+  function onCellHover(e) {
+    const t = e.target;
+    const i = +t.dataset.i, j = +t.dataset.j;
+    const p = +t.dataset.p;
+    const r = cellRect(i, j);
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    $('gProbe').setAttribute('opacity', '1');
+    $('probeH').setAttribute('x1', CARD.x); $('probeH').setAttribute('x2', CARD.x + CARD.w);
+    $('probeH').setAttribute('y1', cy); $('probeH').setAttribute('y2', cy);
+    $('probeV').setAttribute('x1', cx); $('probeV').setAttribute('x2', cx);
+    $('probeV').setAttribute('y1', CARD.y); $('probeV').setAttribute('y2', CARD.y + CARD.h);
+    $('probeDot').setAttribute('cx', cx); $('probeDot').setAttribute('cy', cy);
+    $('probeLabel').setAttribute('x', Math.min(cx + 12, 660));
+    $('probeLabel').setAttribute('y', Math.max(cy - 50, 60));
+    $('probeText').textContent = `P = ${p.toFixed(3)}`;
+    $('probeText2').textContent = p > tau ? `P > τ  ✓  blob ${blobGrid?.[j*GW+i] ?? '—'}` : 'P ≤ τ  ✗';
+  }
+
+  function layerW(t) {
+    const w = { card: 1, heat: 0, bin: 0, blob: 0, box: 0, unclip: 0, crop: 0, read: 0, pipe: 0, inset: 0, hist: 0, split: 0, zones: 0, useFieldBoxes: false };
+    if (t < 0.10) { w.pipe = smooth(t / 0.10); w.card = 1; }
+    else if (t < 0.22) { w.card = 1; }
+    else if (t < 0.36) { const u = smooth((t - 0.22) / 0.14); w.heat = u; w.inset = u; w.zones = u; w.card = 1 - u * 0.5; }
+    else if (t < 0.50) { const u = smooth((t - 0.36) / 0.14); w.heat = 1 - u * 0.5; w.bin = u; w.hist = u; w.split = u; w.card = 0.15; }
+    else if (t < 0.62) { const u = smooth((t - 0.50) / 0.12); w.bin = 1 - u * 0.5; w.blob = u; }
+    else if (t < 0.76) { const u = smooth((t - 0.62) / 0.14); w.blob = 1 - u; w.unclip = u; w.box = u; w.card = 0.3 + u * 0.7; }
+    else if (t < 0.90) { const u = smooth((t - 0.76) / 0.14); w.card = 1; w.box = 1; w.crop = u; w.read = u; w.useFieldBoxes = u > 0.2; }
+    else { w.card = 1; w.box = 1; w.read = 1; w.crop = 1; w.useFieldBoxes = true; }
+    return w;
+  }
+
+  function stepIdx(t) {
+    let i = 0;
+    for (let j = 0; j < STEP_T.length; j++)
+      if (t >= STEP_T[j] - 0.001) i = j;
+    return i;
+  }
+
+  /** Explicit layer weights when a chapter is selected */
+  function layersForStep(step) {
+    const w = { card: 0, heat: 0, bin: 0, blob: 0, box: 0, unclip: 0, crop: 0, read: 0, pipe: 0, inset: 0, hist: 0, split: 0, zones: 0, useFieldBoxes: false };
+    switch (STEPS[step]?.k) {
+      case 'pipe':  w.pipe = 1; w.card = 1; break;
+      case 'photo': w.card = 1; break;
+      case 'heat':  w.heat = 1; w.inset = 1; w.zones = 1; w.card = 0.45; break;
+      case 'tau':   w.heat = 0.45; w.bin = 1; w.hist = 1; w.split = 1; w.card = 0.12; break;
+      case 'blob':  w.bin = 0.4; w.blob = 1; break;
+      case 'box':   w.unclip = 1; w.box = 1; w.card = 1; break;
+      case 'crop':  w.card = 1; w.box = 1; w.crop = 1; w.useFieldBoxes = true; break;
+      case 'text':  w.card = 1; w.box = 1; w.read = 1; w.crop = 1; w.useFieldBoxes = true; break;
+    }
+    return w;
+  }
+
+  function applySplit(db) {
+    const sx = CARD.x + CARD.w * splitX;
+    $('splitLine').setAttribute('x1', sx); $('splitLine').setAttribute('x2', sx);
+    $('splitLine').setAttribute('y1', CARD.y); $('splitLine').setAttribute('y2', CARD.y + CARD.h);
+    $('splitKnob').setAttribute('cx', sx); $('splitKnob').setAttribute('cy', CARD.y + CARD.h / 2);
+    $('splitL').setAttribute('x', CARD.x + 8); $('splitL').setAttribute('y', CARD.y + 18);
+    $('splitR').setAttribute('x', sx + 8); $('splitR').setAttribute('y', CARD.y + 18);
+    // clip heat left, bin right via CSS on groups — use SVG clipPaths dynamically
+    let clipL = $('clipLeft'), clipR = $('clipRight');
+    const svg = $('viz');
+    if (!clipL) {
+      clipL = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+      clipL.id = 'clipLeft';
+      clipR = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+      clipR.id = 'clipRight';
+      $('viz').querySelector('defs').appendChild(clipL);
+      $('viz').querySelector('defs').appendChild(clipR);
+    }
+    clipL.innerHTML = `<rect x="${CARD.x}" y="${CARD.y}" width="${sx - CARD.x}" height="${CARD.h}"/>`;
+    clipR.innerHTML = `<rect x="${sx}" y="${CARD.y}" width="${CARD.x + CARD.w - sx}" height="${CARD.h}"/>`;
+    $('gHeat').setAttribute('clip-path', 'url(#clipLeft)');
+    $('gBin').setAttribute('clip-path', 'url(#clipRight)');
+  }
+
+  function rebuildLayers(db) {
+    buildBinLayer(db);
+    buildBlobLayer(db);
+    buildUnclipLayer(db);
+    buildHist();
+    lastTau = tau;
+  }
+
+  function goToStep(i) {
+    forcedStep = i;
+    phase = STEP_T[i] * 1000;
+    playing = false;
+    $('play').textContent = '▶ Play';
+    setScrub(phase);
+    render();
+  }
+
+  function render() {
+    const t = phase / 1000;
+    const si = forcedStep >= 0 ? forcedStep : stepIdx(t);
+    const w = forcedStep >= 0 ? layersForStep(forcedStep) : layerW(t);
+    const db = dbProcess();
+
+    if (tau !== lastTau) rebuildLayers(db);
+
+    // boxes: canonical field rects for crop/text, blob boxes for unclip
+    if (w.useFieldBoxes) {
+      buildFieldBoxesLayer(Math.max(w.box, w.read, w.crop));
+    } else if (w.box || w.unclip) {
+      const g = $('gBoxes');
+      g.innerHTML = '';
+      db.boxes.filter(b => b.kept).forEach(b => {
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', b.loose.x); rect.setAttribute('y', b.loose.y);
+        rect.setAttribute('width', b.loose.w); rect.setAttribute('height', b.loose.h);
+        rect.setAttribute('fill', 'none');
+        rect.setAttribute('stroke', '#111');
+        rect.setAttribute('stroke-width', '2');
+        g.appendChild(rect);
+      });
+      g.setAttribute('opacity', String(w.box || w.unclip));
+    } else {
+      $('gBoxes').innerHTML = '';
+    }
+
+    buildReadouts(w.read);
+    if (w.crop > 0.05 || w.read > 0.05 || si >= 6) buildCropsUI();
+
+    $('gCard').setAttribute('opacity', String(w.card || 0));
+    $('gHeat').setAttribute('opacity', String(w.heat || 0));
+    $('gBin').setAttribute('opacity', String(w.bin || 0));
+    $('gBlobs').setAttribute('opacity', String(w.blob || 0));
+    if (!w.useFieldBoxes && !(w.box || w.unclip)) $('gBoxes').setAttribute('opacity', '0');
+    $('gUnclip').setAttribute('opacity', String(w.unclip || 0));
+    $('gRead').setAttribute('opacity', String(w.read || 0));
+    $('gPipe').setAttribute('opacity', String(w.pipe || 0));
+    $('gInset').setAttribute('opacity', String(w.inset || 0));
+    $('gHist').setAttribute('opacity', String(w.hist || 0));
+    $('gSplit').setAttribute('opacity', String(w.split || 0));
+    $('gZones').setAttribute('opacity', String(w.zones ?? w.heat * 0.85));
+
+    if (w.split > 0.1) applySplit(db);
+    else {
+      $('gHeat').setAttribute('clip-path', 'url(#cardClip)');
+      $('gBin').setAttribute('clip-path', 'url(#cardClip)');
+    }
+
+    const dotX = lerp(40, 380, (t * 1.1) % 1);
+    $('pipeDot').setAttribute('cx', dotX);
+    $('pipeDot').setAttribute('opacity', String((w.pipe || 0) * 0.9));
+
+    $('caption').innerHTML = STEPS[si].cap;
+    document.querySelectorAll('#steps button').forEach((b, i) => b.classList.toggle('on', i === si));
+
+    const kept = db.boxes.filter(b => b.kept).length;
+    $('cause').textContent = `τ = ${tau.toFixed(2)}`;
+    $('effect').textContent = `${kept} boxes · ${db.blobs.length} blobs`;
+    $('tauOut').textContent = tau.toFixed(2);
+  }
+
+  // ── Controls ──
+  const stepsEl = $('steps');
+  STEPS.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = s.label;
+    b.onclick = () => goToStep(i);
+    stepsEl.appendChild(b);
+  });
+
+  function setScrub(v) { suppressScrub = true; $('scrub').value = v; suppressScrub = false; }
+
+  $('scrub').addEventListener('input', () => {
+    if (suppressScrub) return;
+    forcedStep = -1;
+    phase = +$('scrub').value;
+    playing = false;
+    $('play').textContent = '▶ Play';
+    render();
+  });
+
+  $('play').onclick = () => {
+    playing = !playing;
+    forcedStep = -1;
+    $('play').textContent = playing ? '⏸ Pause' : '▶ Play';
+    if (playing && phase >= 990) phase = 0;
+    lastT = performance.now();
+  };
+
+  $('tau').oninput = e => { tau = e.target.value / 100; render(); };
+
+  // split drag on SVG
+  let dragSplit = false;
+  $('viz').addEventListener('mousedown', e => {
+    const t = phase / 1000, w = layerW(t);
+    if (w.split < 0.1) return;
+    const pt = $('viz').createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform($('viz').getScreenCTM().inverse());
+    const sx = CARD.x + CARD.w * splitX;
+    if (Math.abs(p.x - sx) < 16) dragSplit = true;
+  });
+  window.addEventListener('mouseup', () => dragSplit = false);
+  $('viz').addEventListener('mousemove', e => {
+    if (!dragSplit) return;
+    const pt = $('viz').createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform($('viz').getScreenCTM().inverse());
+    splitX = Math.max(0.1, Math.min(0.9, (p.x - CARD.x) / CARD.w));
+    render();
+  });
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (playing) {
+      forcedStep = -1;
+      phase = Math.min(1000, phase + dt * 75);
+      if (phase >= 1000) { playing = false; phase = 0; $('play').textContent = '▶ Play'; }
+      setScrub(phase);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // init
+  probGrid = buildGrid();
+  buildHeatLayer();
+  buildInset();
+  rebuildLayers(dbProcess());
+  render();
+  requestAnimationFrame(loop);
+
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+  });
+})();
+</script>
+</body>
+</html>

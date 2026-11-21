@@ -1,0 +1,10 @@
+# kind cluster with a host port mapped to the service NodePort, so k6 on the
+# host can drive load directly (no flaky `kubectl port-forward` under load).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8280
+        protocol: TCP

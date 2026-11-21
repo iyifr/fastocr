@@ -1,0 +1,43 @@
+services:
+  ssp-scan-go:
+    build:
+      context: .
+    image: ssp-scan-go:latest
+    container_name: ssp-scan-go
+    ports:
+      - "8180:8000"
+      - "6060:6060"
+    volumes:
+      # Models unpack from the image bundle on first start; the volume caches
+      # them so later container recreates skip re-extraction.
+      - ocr-models:/app/models
+    environment:
+      GOMAXPROCS: "0"
+    command:
+      - "--addr"
+      - ":8000"
+      - "--models"
+      - "/app/models"
+      - "--model-set"
+      - "auto"
+      - "--threads"
+      - "1"
+      - "--ocr-pool-size"
+      - "5"
+      - "--doc-pool-size"
+      - "0"
+      - "--concurrency"
+      - "32"
+      - "--pprof"
+      - ":6060"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # sim+doc pools warm ONNX sessions on first start; allow extra warmup time.
+      start_period: 300s
+
+volumes:
+  ocr-models:
