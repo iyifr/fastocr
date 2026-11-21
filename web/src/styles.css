@@ -39,4 +39,32 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 14px; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; }
-.docs { max-width: 720px; }
+.small { font-size: 13px; }
+.docs-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 48px; max-width: 1040px; margin: 0 auto; }
+.docs { max-width: 760px; min-width: 0; }
+.docs li { margin: 4px 0; }
+.toc nav { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.toc a { color: var(--muted); text-decoration: none; }
+.toc a:hover { color: var(--fg); }
+h2[id] { scroll-margin-top: 16px; }
+@media (max-width: 860px) { .docs-layout { grid-template-columns: 1fr; } .toc { display: none; } }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tab { background: none; color: var(--muted); border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 12px; }
+.tab.active { color: var(--fg); border-bottom-color: var(--fg); }
+.codetabs .code { border-top-left-radius: 0; border-top-right-radius: 0; margin-top: 0; }
+.playground { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin: 16px 0 8px; }
+.playground .tabs { padding: 0 12px; background: var(--soft); }
+.pg-body { padding: 18px; }
+.pg-body p { margin: 0; }
+.pg-body input { width: 100%; }
+.drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 28px 16px; text-align: center; cursor: pointer; }
+.drop:hover, .drop.dragging { border-color: var(--accent); background: #f4f7fe; }
+.pg-output.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 640px) { .pg-output.split { grid-template-columns: 1fr; } }
+.pg-preview { width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+.pg-result .code { margin: 0; max-height: 420px; overflow: auto; }
+.code.lines { white-space: pre-wrap; }
+.badge { font-weight: 600; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+.badge.ok { background: #e6f4ea; color: #137333; }
+.badge.bad { background: #fde8e8; color: var(--danger); }
+details summary { cursor: pointer; }

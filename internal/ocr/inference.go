@@ -60,7 +60,7 @@ func processLines(ctx context.Context, lease engineLease, imgBytes []byte) Lines
 		return LinesResult{Lines: []string{}, Error: err.Error()}
 	}
 	defer img.Close()
-	lines, err := detectAndRecognize(ctx, lease, img)
+	lines, err := detectAndRecognize(ctx, lease, img, true)
 	if err != nil {
 		return LinesResult{Lines: []string{}, Error: err.Error()}
 	}
@@ -72,11 +72,17 @@ func processLines(ctx context.Context, lease engineLease, imgBytes []byte) Lines
 
 // detectAndRecognize borrows one engine, runs a single detection+recognition
 // pass, and returns the engine to the budget.
-func detectAndRecognize(ctx context.Context, lease engineLease, img gocv.Mat) ([]string, error) {
+//
+// keepSpaces decodes the recognizer's space class. General OCR wants it; the
+// SIM/Mifi strategies leave it off because their digit parsing expects
+// unspaced runs. The engine is held exclusively, so setting it is race-free.
+func detectAndRecognize(ctx context.Context, lease engineLease, img gocv.Mat, keepSpaces bool) ([]string, error) {
 	eng, err := lease.acquireEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer lease.releaseEngine(eng)
+	eng.keepSpaces = keepSpaces
+	defer func() { eng.keepSpaces = false }()
 	return eng.DetectAndRecognize(img)
 }

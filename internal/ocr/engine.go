@@ -52,6 +52,8 @@ type Engine struct {
 
 	// docMode enables width-bucketed batch recognition for document OCR.
 	docMode bool
+	// keepSpaces is set per call by detectAndRecognize for general OCR.
+	keepSpaces bool
 }
 
 const recHeight = 48
@@ -618,7 +620,7 @@ func (e *Engine) recognize(crop gocv.Mat) (string, float32, error) {
 	}
 	seqLen := int(outShape[1])
 	numClasses := int(outShape[2])
-	return ctcGreedyDecode(ft.GetData(), seqLen, numClasses, e.dict, e.docMode)
+	return ctcGreedyDecode(ft.GetData(), seqLen, numClasses, e.dict, e.docMode || e.keepSpaces)
 }
 
 // recognizeBoxesBatched crops all boxes, groups by width bucket, and runs
@@ -734,7 +736,7 @@ func (e *Engine) recognizeBoxesBatched(img gocv.Mat, boxes []quad, detMS int64) 
 
 		for b, ci := range indices {
 			offset := b * seqLen * numClasses
-			text, _, _ := ctcGreedyDecode(allData[offset:offset+seqLen*numClasses], seqLen, numClasses, e.dict, e.docMode)
+			text, _, _ := ctcGreedyDecode(allData[offset:offset+seqLen*numClasses], seqLen, numClasses, e.dict, e.docMode || e.keepSpaces)
 			text = strings.TrimSpace(text)
 			results[crops[ci].boxIdx] = text
 		}

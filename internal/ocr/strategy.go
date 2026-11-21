@@ -51,7 +51,7 @@ func RunStrategies(ctx context.Context, lease engineLease, img gocv.Mat, validat
 	defer primary.Image.Close()
 
 	log.Printf("trying primary strategy: %s", primary.Name)
-	lines, err := detectAndRecognize(ctx, lease, primary.Image)
+	lines, err := detectAndRecognize(ctx, lease, primary.Image, false)
 	if err != nil {
 		log.Printf("primary strategy %s failed: %v", primary.Name, err)
 	}
@@ -119,7 +119,7 @@ func RunStrategies(ctx context.Context, lease engineLease, img gocv.Mat, validat
 			// concurrent fan-out is bounded by the pool size — no separate
 			// strategy-worker semaphore needed.
 			log.Printf("  trying strategy: %s", si.Name)
-			lines, err := detectAndRecognize(ctx, lease, si.Image)
+			lines, err := detectAndRecognize(ctx, lease, si.Image, false)
 			results <- StrategyResult{
 				Strategy: si.Name,
 				Lines:    lines,
