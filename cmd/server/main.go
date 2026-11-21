@@ -109,16 +109,15 @@ func main() {
 	log.Printf("[startup] auth ready (db=%s)", *dbPath)
 
 	server := &fasthttp.Server{
-		Handler:                       auth.Handle,
-		Name:                          "ssp-scan-go",
-		Concurrency:                   *concurrency,
-		MaxRequestBodySize:            handler.MaxRequestBodySize,
-		ReadTimeout:                   0,
-		WriteTimeout:                  0,
-		ReadBufferSize:                *readBufferSize,
-		WriteBufferSize:               *writeBufferSize,
-		DisableHeaderNamesNormalizing: true,
-		NoDefaultServerHeader:         true,
+		Handler:               auth.Handle,
+		Name:                  "ssp-scan-go",
+		Concurrency:           *concurrency,
+		MaxRequestBodySize:    handler.MaxRequestBodySize,
+		ReadTimeout:           0,
+		WriteTimeout:          0,
+		ReadBufferSize:        *readBufferSize,
+		WriteBufferSize:       *writeBufferSize,
+		NoDefaultServerHeader: true,
 	}
 
 	ln, err := net.Listen("tcp", *addr)
