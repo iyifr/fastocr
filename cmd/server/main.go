@@ -162,7 +162,11 @@ func authConfig() account.Config {
 
 func authMailer() account.Mailer {
 	if key := os.Getenv("PLUNK_API_KEY"); key != "" {
-		return account.NewPlunkMailer(key, os.Getenv("PLUNK_FROM"))
+		from := os.Getenv("PLUNK_FROM")
+		if from == "" {
+			log.Fatal("[startup] PLUNK_FROM is required with PLUNK_API_KEY: an address on a domain verified in that Plunk project")
+		}
+		return account.NewPlunkMailer(key, from)
 	}
 	if os.Getenv("AUTH_DEV_MAILER") == "1" {
 		log.Printf("[startup] WARNING: AUTH_DEV_MAILER=1, sign-in codes are logged instead of emailed")
