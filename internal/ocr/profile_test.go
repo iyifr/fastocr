@@ -11,9 +11,9 @@ package ocr
 
 import (
 	"crypto/sha256"
-	"image"
 	"encoding/hex"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
