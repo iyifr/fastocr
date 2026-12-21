@@ -106,12 +106,6 @@ Packing the models' inputs and decoding their outputs now takes about 5 millisec
 
 Almost all the remaining time belongs to the models, which is where it should go.
 
-### Two habits that kept it honest
-
-**The same answer, to the last digit.** Faster glue is worthless if it changes what the models read. The new loop does its arithmetic in exactly the same order as the old one, so its results are identical bit for bit. The old, slow version is kept on purpose, and the tests check one against the other (`internal/ocr/tensor_test.go`).
-
-**Measure before believing.** One idea seemed obviously right: hand the recognizer all the lines at once instead of one by one. On 34 real photos it was 3% slower, and it changed the text on 22 of them, because short lines had to be padded with blank space to match long ones. The idea was dropped. Every change here started with a measurement, not a hunch (`internal/ocr/bench_test.go`).
-
 ## Development
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers running the server in Docker, the test and benchmark container, profiling, and the loop every performance change goes through. Measurements and rejected ideas are recorded in [docs/performance.md](docs/performance.md).
