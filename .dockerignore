@@ -10,3 +10,6 @@ ssp-scan-go
 .git
 web/
 data/
+
+# Local secrets for docker compose
+.env

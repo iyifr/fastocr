@@ -23,6 +23,23 @@ FROM gocv/opencv:4.13.0
 
 ARG TARGETARCH
 ARG ORT_VERSION=1.20.0
+ARG GO_VERSION=1.26.11
+
+# The base image ships Go 1.25.x with GOTOOLCHAIN=local, older than go.mod's
+# `go 1.26.0`. Install the same pinned Go as the production Dockerfile.
+RUN set -eux; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+      amd64) sha=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;; \
+      arm64) sha=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;; \
+      *) echo "unsupported Go architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz"; \
+    echo "$sha  /tmp/go.tgz" | sha256sum -c -; \
+    rm -rf /usr/local/go; \
+    tar -C /usr/local -xzf /tmp/go.tgz; \
+    rm /tmp/go.tgz; \
+    go version
 
 RUN echo '/usr/local/lib' > /etc/ld.so.conf.d/opencv-local.conf && ldconfig
 

@@ -2,6 +2,10 @@ services:
   ssp-scan-go:
     build:
       context: .
+    # The bundled ONNX Runtime is linux x86-64 only. On Apple Silicon this runs
+    # under emulation: fine for trying the API, not for timing it (use
+    # Dockerfile.bench for numbers, see docs/DEVELOPMENT.md).
+    platform: linux/amd64
     image: ssp-scan-go:latest
     container_name: ssp-scan-go
     ports:
@@ -11,8 +15,17 @@ services:
       # Models unpack from the image bundle on first start; the volume caches
       # them so later container recreates skip re-extraction.
       - ocr-models:/app/models
+      # Accounts and API keys (SQLite). The server does not create the
+      # directory itself, so it must exist: the volume provides it.
+      - ocr-data:/data
     environment:
       GOMAXPROCS: "0"
+      FASTOCR_DB: /data/fastocr.db
+      # Local development only. Put AUTH_SECRET in .env (git-ignored):
+      #   echo "AUTH_SECRET=$(openssl rand -hex 32)" >> .env
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET (32+ chars) in .env, see docs/DEVELOPMENT.md}
+      AUTH_DEV_MAILER: "1"   # sign-in codes are printed to the container log
+      COOKIE_INSECURE: "1"   # lets the session cookie work over http://localhost
     command:
       - "--addr"
       - ":8000"
@@ -41,3 +54,4 @@ services:
 
 volumes:
   ocr-models:
+  ocr-data:

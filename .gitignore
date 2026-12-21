@@ -6,6 +6,7 @@ models/*.so
 models/en_PP-OCR*
 models/ppocrv5/
 models/ppocrv4/
+models/.ort_version
 
 # Docker model bundle — only the tarball is committed; regenerate with package_models.sh
 bundled/*
@@ -18,9 +19,13 @@ ssp-scan-go
 *.test
 *.prof
 
-# Load-test / benchmark output
+# Load-test / benchmark output (bench/ holds benchstat runs and profile images)
+/bench/
 scripts/logs.txt
 .DS_Store
 /main
 /server
 /data/
+
+# Local secrets for docker compose (AUTH_SECRET)
+.env
